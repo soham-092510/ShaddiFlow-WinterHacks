@@ -1,5 +1,18 @@
 const TOKEN_KEY = 'shaadiflow_session_token';
 
+/**
+ * Resolves the API base URL cleanly for both local dev and AWS Amplify production:
+ * - Set `VITE_API_BASE_URL` in AWS Amplify (e.g. `https://<id>.execute-api.ap-south-1.amazonaws.com/api`).
+ * - Defaults to `'/api'` locally so Vite proxy and Express single-server mode work unchanged.
+ */
+export function resolveApiBaseUrl(): string {
+  const configured = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL;
+  if (configured && configured.trim()) {
+    return configured.trim().replace(/\/+$/, '');
+  }
+  return '/api';
+}
+
 export function getStoredToken(): string | null {
   try {
     return localStorage.getItem(TOKEN_KEY);
@@ -35,7 +48,8 @@ export async function apiFetch<T = unknown>(path: string, init: RequestInit = {}
   };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(`/api${path}`, {
+  const base = resolveApiBaseUrl();
+  const res = await fetch(`${base}${path}`, {
     ...init,
     headers,
   });
@@ -59,7 +73,8 @@ export async function apiFetch<T = unknown>(path: string, init: RequestInit = {}
 
 export async function downloadCsvReport(weddingId: string, reportType: string, filename: string): Promise<void> {
   const token = getStoredToken();
-  const res = await fetch(`/api/weddings/${weddingId}/reports/${reportType}/csv`, {
+  const base = resolveApiBaseUrl();
+  const res = await fetch(`${base}/weddings/${weddingId}/reports/${reportType}/csv`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (!res.ok) throw new ApiError('Failed to download CSV report', res.status);

@@ -6,6 +6,11 @@
       "Type": "Task",
       "Resource": "${ValidateGuestsLambdaArn}",
       "Comment": "Verify event metadata, confirmed guest counts, household integrity, and wheelchair/dietary flags.",
+      "ResultSelector": {
+        "statusCode.$": "$.statusCode",
+        "parsed.$": "States.StringToJson($.body)"
+      },
+      "ResultPath": "$.guestValidation",
       "Retry": [
         {
           "ErrorEquals": ["States.TaskFailed", "Lambda.ServiceException", "Lambda.TooManyRequestsException"],
@@ -27,6 +32,11 @@
       "Type": "Task",
       "Resource": "${ValidatePreferencesLambdaArn}",
       "Comment": "Validate ranked slot preferences, arrival windows, warmth/quiet requests, and lock flags.",
+      "ResultSelector": {
+        "statusCode.$": "$.statusCode",
+        "parsed.$": "States.StringToJson($.body)"
+      },
+      "ResultPath": "$.preferenceValidation",
       "Retry": [
         {
           "ErrorEquals": ["States.TaskFailed"],
@@ -48,6 +58,11 @@
       "Type": "Task",
       "Resource": "${CheckConstraintsLambdaArn}",
       "Comment": "Check hard feasibility: seat counts vs confirmed guests, wheelchair pathway capacity, keep-apart pairs.",
+      "ResultSelector": {
+        "statusCode.$": "$.statusCode",
+        "parsed.$": "States.StringToJson($.body)"
+      },
+      "ResultPath": "$.constraintCheck",
       "Next": "EvaluateFeasibility",
       "Catch": [
         {
@@ -61,7 +76,7 @@
       "Type": "Choice",
       "Choices": [
         {
-          "Variable": "$.hardInfeasible",
+          "Variable": "$.constraintCheck.parsed.hardInfeasible",
           "BooleanEquals": true,
           "Next": "GenerateInfeasibilityReport"
         }
@@ -72,12 +87,18 @@
       "Type": "Task",
       "Resource": "${GenerateScheduleLambdaArn}",
       "Comment": "Snapshot previous approved plan and pin locked seats & confirmed households for minimal disruption.",
+      "ResultPath": "$.initialSchedule",
       "Next": "OptimizeEventSlots"
     },
     "OptimizeEventSlots": {
       "Type": "Task",
       "Resource": "${OptimizeSlotsLambdaArn}",
       "Comment": "Balance ranked arrival/lunch/dinner slot preferences across capacity-limited time slots.",
+      "ResultSelector": {
+        "statusCode.$": "$.statusCode",
+        "parsed.$": "States.StringToJson($.body)"
+      },
+      "ResultPath": "$.slotOptimization",
       "Retry": [
         {
           "ErrorEquals": ["States.TaskFailed"],
@@ -92,6 +113,11 @@
       "Type": "Task",
       "Resource": "${OptimizeSeatingLambdaArn}",
       "Comment": "Run deterministic constraint-based seating solver with local-search refinement.",
+      "ResultSelector": {
+        "statusCode.$": "$.statusCode",
+        "parsed.$": "States.StringToJson($.body)"
+      },
+      "ResultPath": "$.seatingOptimization",
       "Retry": [
         {
           "ErrorEquals": ["States.TaskFailed"],
@@ -106,36 +132,81 @@
       "Type": "Task",
       "Resource": "${ValidateAssignmentsLambdaArn}",
       "Comment": "Verify zero hard constraint violations: capacity, duplicate seats, wheelchair pathways, keep-apart pairs, locks.",
+      "Parameters": {
+        "weddingId.$": "$.weddingId",
+        "eventId.$": "$.eventId",
+        "assignments.$": "$.seatingOptimization.parsed.seatAssignments"
+      },
+      "ResultSelector": {
+        "statusCode.$": "$.statusCode",
+        "parsed.$": "States.StringToJson($.body)"
+      },
+      "ResultPath": "$.assignmentValidation",
       "Next": "GenerateReports"
     },
     "GenerateReports": {
       "Type": "Task",
       "Resource": "${GenerateReportsLambdaArn}",
       "Comment": "Build explainable table cards, catering counts, accessibility checklist, and version diff.",
+      "Parameters": {
+        "weddingId.$": "$.weddingId",
+        "reportType": "dietary"
+      },
+      "ResultPath": "$.reportResult",
       "Next": "SaveDraftVersion"
     },
     "SaveDraftVersion": {
       "Type": "Task",
       "Resource": "${SaveDraftLambdaArn}",
       "Comment": "Persist draft plan version without overwriting the currently approved live plan.",
+      "Parameters": {
+        "weddingId.$": "$.weddingId",
+        "eventId.$": "$.eventId",
+        "persistDraft": true,
+        "label": "Step Functions Draft"
+      },
+      "ResultSelector": {
+        "statusCode.$": "$.statusCode",
+        "parsed.$": "States.StringToJson($.body)"
+      },
+      "ResultPath": "$.savedDraft",
       "Next": "NotifyOrganizerApproval"
     },
     "NotifyOrganizerApproval": {
       "Type": "Task",
       "Resource": "${NotifyOrganizerLambdaArn}",
       "Comment": "Dispatch approval-required notification via EventBridge / SES adapter.",
+      "Parameters": {
+        "weddingId.$": "$.weddingId",
+        "subject": "ShaadiFlow Draft Ready for Approval",
+        "bodyText": "A Step Functions optimization run has saved a new draft plan for organizer review.",
+        "channel": "link_only"
+      },
+      "ResultPath": "$.notificationResult",
       "End": true
     },
     "GenerateInfeasibilityReport": {
       "Type": "Task",
       "Resource": "${GenerateReportsLambdaArn}",
       "Comment": "Produce diagnostic report detailing why hard constraints cannot all be satisfied.",
+      "Parameters": {
+        "weddingId.$": "$.weddingId",
+        "reportType": "accessibility"
+      },
+      "ResultPath": "$.infeasibilityReport",
       "Next": "NotifyOrganizerApproval"
     },
     "RecordPipelineFailure": {
       "Type": "Task",
       "Resource": "${NotifyOrganizerLambdaArn}",
       "Comment": "Log structured failure context to CloudWatch and mark run failed safely.",
+      "Parameters": {
+        "weddingId.$": "$.weddingId",
+        "subject": "ShaadiFlow Optimization Failed",
+        "bodyText": "A Step Functions execution failed. Check CloudWatch Logs for details.",
+        "channel": "link_only"
+      },
+      "ResultPath": "$.failureNotification",
       "End": true
     }
   }

@@ -1,32 +1,63 @@
-import { getDb } from '../db/database.js';
 import { hashInviteToken } from '../services/auth.js';
-import { mapHouseholdRow, mapGuestRow } from './pipeline.js';
+import { getStore } from '../storage/storeFactory.js';
+import type { ShaadiFlowStore } from '../storage/types.js';
+import { jsonResponse, type ApiGatewayHttpEvent } from './_http.js';
 
-export async function handler(event: { token?: string; pathParameters?: { token?: string } }) {
-  const token = event.token ?? event.pathParameters?.token;
-  if (!token) {
-    return { statusCode: 400, body: JSON.stringify({ valid: false, error: 'Missing invitation token' }) };
+export interface InvitationValidatorEvent extends ApiGatewayHttpEvent {
+  token?: string;
+}
+
+export async function handler(event: InvitationValidatorEvent, storeOverride?: ShaadiFlowStore) {
+  const origin = event?.headers?.origin || event?.headers?.Origin;
+  const token = event?.token ?? event?.pathParameters?.token;
+  if (!token || token.trim().length < 6) {
+    return jsonResponse(400, { valid: false, error: 'Missing or invalid invitation token.' }, origin);
   }
-  const db = getDb();
-  const inv = db.prepare('SELECT * FROM invitations WHERE token_hash = ?').get(hashInviteToken(token)) as Record<string, unknown> | undefined;
+
+  const store = await getStore(storeOverride);
+  const inv = await store.getInvitationByTokenHash(hashInviteToken(token));
   if (!inv) {
-    return { statusCode: 404, body: JSON.stringify({ valid: false, error: 'Invitation not found' }) };
+    return jsonResponse(404, { valid: false, error: 'Invitation not found.' }, origin);
   }
   if (inv.status === 'revoked') {
-    return { statusCode: 403, body: JSON.stringify({ valid: false, error: 'Invitation revoked' }) };
+    return jsonResponse(403, { valid: false, error: 'Invitation has been revoked.' }, origin);
   }
-  if (new Date(String(inv.expires_at)).getTime() < Date.now()) {
-    return { statusCode: 410, body: JSON.stringify({ valid: false, error: 'Invitation expired' }) };
+  if (new Date(inv.expiresAt).getTime() < Date.now()) {
+    return jsonResponse(410, { valid: false, error: 'Invitation has expired.' }, origin);
   }
-  const household = db.prepare('SELECT * FROM households WHERE id = ?').get(String(inv.household_id)) as Record<string, unknown>;
-  const members = (db.prepare('SELECT * FROM guests WHERE household_id = ?').all(String(inv.household_id)) as Array<Record<string, unknown>>).map(mapGuestRow);
-  return {
-    statusCode: 200,
-    body: JSON.stringify({
+
+  if (inv.status === 'created' || inv.status === 'sent') {
+    await store.markInvitationOpened(inv.id, inv.weddingId, new Date().toISOString());
+  }
+
+  const household = await store.getHousehold(inv.weddingId, inv.householdId);
+  const members = await store.listGuestsByHousehold(inv.weddingId, inv.householdId);
+
+  return jsonResponse(
+    200,
+    {
       valid: true,
-      invitationId: String(inv.id),
-      household: mapHouseholdRow(household),
-      memberCount: members.length,
-    }),
-  };
+      storageMode: store.mode,
+      invitationId: inv.id,
+      weddingId: inv.weddingId,
+      household,
+      members: members.map((g) => ({
+        id: g.id,
+        firstName: g.firstName,
+        lastName: g.lastName,
+        fullName: g.fullName,
+        relationship: g.relationship,
+        ageGroup: g.ageGroup,
+        rsvpStatus: g.rsvpStatus,
+        dietary: g.dietary,
+        allergies: g.allergies,
+        needsWheelchair: g.needsWheelchair,
+        prefersWarm: g.prefersWarm,
+        prefersQuiet: g.prefersQuiet,
+        avoidDraught: g.avoidDraught,
+        eventIds: g.eventIds,
+      })),
+    },
+    origin
+  );
 }

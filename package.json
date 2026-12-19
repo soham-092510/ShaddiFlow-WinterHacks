@@ -8,10 +8,11 @@
     "dev": "concurrently -k -n API,WEB -c emerald,yellow \"npm run dev:server\" \"npm run dev:client\"",
     "dev:client": "vite",
     "dev:server": "tsx watch server/index.ts",
-    "build": "vite build && tsc -p tsconfig.server.json",
+    "build": "vite build && tsc -p tsconfig.server.json && npm run build:lambdas",
+    "build:lambdas": "node scripts/build-lambdas.mjs",
     "start": "node dist-server/server/index.js",
     "seed": "tsx server/db/seed-cli.ts",
-    "test": "tsx --test server/tests/optimizer.test.ts server/tests/api.test.ts",
+    "test": "tsx --test server/tests/optimizer.test.ts server/tests/api.test.ts server/tests/cloud.test.ts server/tests/production.test.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit"
   },
   "dependencies": {

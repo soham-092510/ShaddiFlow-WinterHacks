@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: ShaadiFlow — Winter Hacks AWS Hackathon Architecture (Amplify + Step Functions + Lambda + API Gateway + DynamoDB + S3 + EventBridge + Cognito)
+Description: ShaadiFlow — Winter Hacks AWS Production Architecture (Amplify + HTTP API Gateway + Cognito JWT Authorizer + Step Functions + 9 Bundled Lambdas + DynamoDB + S3 + EventBridge + CloudWatch Log Retention)
 
 Parameters:
   Environment:
@@ -10,10 +10,18 @@ Parameters:
   AppBaseUrl:
     Type: String
     Default: https://main.shaadiflow.amplifyapp.com
+  SesFromEmail:
+    Type: String
+    Default: ''
+    Description: Optional verified Amazon SES sender email. Leave blank to keep notifications in local/queued mode.
+
+Conditions:
+  HasSesFromEmail: !Not [!Equals [!Ref SesFromEmail, '']]
 
 Globals:
   Function:
     Runtime: nodejs22.x
+    Architectures: [x86_64]
     Timeout: 30
     MemorySize: 512
     Tracing: Active
@@ -21,13 +29,15 @@ Globals:
       Variables:
         NODE_ENV: production
         ENVIRONMENT: !Ref Environment
+        STORAGE_MODE: dynamodb
         DYNAMODB_TABLE: !Ref ShaadiFlowTable
         EXPORTS_BUCKET: !Ref ExportsBucket
         EVENT_BUS_NAME: !Ref ShaadiFlowEventBus
         APP_BASE_URL: !Ref AppBaseUrl
+        AWS_SES_FROM_EMAIL: !Ref SesFromEmail
 
 Resources:
-  # Amazon Cognito User Pool for Organizer & Coordinator Auth
+  # Amazon Cognito User Pool & Role Groups
   ShaadiFlowUserPool:
     Type: AWS::Cognito::UserPool
     Properties:
@@ -50,6 +60,40 @@ Resources:
       ExplicitAuthFlows:
         - ALLOW_USER_SRP_AUTH
         - ALLOW_REFRESH_TOKEN_AUTH
+
+  OrganizerGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: organizer
+      Description: Full wedding organizer permissions
+      UserPoolId: !Ref ShaadiFlowUserPool
+
+  CoordinatorGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: coordinator
+      Description: Scoped wedding-day check-in permissions
+      UserPoolId: !Ref ShaadiFlowUserPool
+
+  # HTTP API Gateway with Cognito JWT Authorizer & explicit CORS
+  ShaadiFlowHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref AppBaseUrl
+          - http://localhost:5173
+          - http://localhost:3001
+        AllowMethods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
+        AllowHeaders: [Content-Type, Authorization]
+      Auth:
+        Authorizers:
+          CognitoJwtAuthorizer:
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${ShaadiFlowUserPool}
+              audience:
+                - !Ref ShaadiFlowUserPoolClient
+            IdentitySource: $request.header.Authorization
 
   # Single-table Amazon DynamoDB store
   ShaadiFlowTable:
@@ -111,13 +155,14 @@ Resources:
     Properties:
       Name: !Sub shaadiflow-events-${Environment}
 
-  # Core Lambda Functions
+  # 9 Self-Contained Bundled Lambda Functions (dist-lambdas/<name>/index.mjs)
+  # Public Guest RSVP Route (token-scoped, no Cognito login required)
   RsvpProcessorFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub shaadiflow-rsvp-processor-${Environment}
-      CodeUri: ../dist-server/server/lambdas/
-      Handler: rsvpProcessor.handler
+      CodeUri: ../dist-lambdas/rsvpProcessor/
+      Handler: index.handler
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref ShaadiFlowTable
@@ -127,85 +172,293 @@ Resources:
         SubmitRsvp:
           Type: HttpApi
           Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
             Path: /api/invitations/{token}/rsvp
             Method: POST
 
+  # Public Invitation Lookup Route (token-scoped, no Cognito login required)
   InvitationValidatorFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub shaadiflow-invitation-validator-${Environment}
-      CodeUri: ../dist-server/server/lambdas/
-      Handler: invitationValidator.handler
+      CodeUri: ../dist-lambdas/invitationValidator/
+      Handler: index.handler
       Policies:
-        - DynamoDBReadPolicy:
+        - DynamoDBCrudPolicy:
             TableName: !Ref ShaadiFlowTable
+      Events:
+        ValidateInvite:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/public/invitations/{token}
+            Method: GET
 
+  # Protected Organizer/Coordinator Routes (CognitoJwtAuthorizer enforced!)
   GuestImporterFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub shaadiflow-guest-importer-${Environment}
-      CodeUri: ../dist-server/server/lambdas/
-      Handler: guestImporter.handler
+      CodeUri: ../dist-lambdas/guestImporter/
+      Handler: index.handler
       Timeout: 60
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref ShaadiFlowTable
+      Events:
+        ImportGuests:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/guests/import-csv
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
 
   SlotAllocatorFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub shaadiflow-slot-allocator-${Environment}
-      CodeUri: ../dist-server/server/lambdas/
-      Handler: slotAllocator.handler
+      CodeUri: ../dist-lambdas/slotAllocator/
+      Handler: index.handler
       Policies:
-        - DynamoDBCrudPolicy:
+        - DynamoDBReadPolicy:
             TableName: !Ref ShaadiFlowTable
+      Events:
+        AllocateSlots:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/slots/allocate
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
 
   SeatingOptimizerFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub shaadiflow-seating-optimizer-${Environment}
-      CodeUri: ../dist-server/server/lambdas/
-      Handler: seatingOptimizer.handler
+      CodeUri: ../dist-lambdas/seatingOptimizer/
+      Handler: index.handler
       MemorySize: 1024
       Timeout: 60
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref ShaadiFlowTable
+      Events:
+        OptimizeSeating:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/optimize/{eventId}
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
 
   ConstraintValidatorFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub shaadiflow-constraint-validator-${Environment}
-      CodeUri: ../dist-server/server/lambdas/
-      Handler: constraintValidator.handler
+      CodeUri: ../dist-lambdas/constraintValidator/
+      Handler: index.handler
       Policies:
         - DynamoDBReadPolicy:
             TableName: !Ref ShaadiFlowTable
+      Events:
+        ValidatePlan:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/constraints/validate
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
 
   ReportGeneratorFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub shaadiflow-report-generator-${Environment}
-      CodeUri: ../dist-server/server/lambdas/
-      Handler: reportGenerator.handler
+      CodeUri: ../dist-lambdas/reportGenerator/
+      Handler: index.handler
       Policies:
-        - DynamoDBReadPolicy:
+        - DynamoDBCrudPolicy:
             TableName: !Ref ShaadiFlowTable
         - S3CrudPolicy:
             BucketName: !Ref ExportsBucket
+      Events:
+        ExportReport:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/reports/{type}/csv
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
 
   NotificationDispatcherFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub shaadiflow-notification-dispatcher-${Environment}
-      CodeUri: ../dist-server/server/lambdas/
-      Handler: notificationDispatcher.handler
+      CodeUri: ../dist-lambdas/notificationDispatcher/
+      Handler: index.handler
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action: [ses:SendEmail, ses:SendRawEmail]
-              Resource: '*'
+        - EventBridgePutEventsPolicy:
+            EventBusName: !Ref ShaadiFlowEventBus
+        - !If
+          - HasSesFromEmail
+          - Statement:
+              - Effect: Allow
+                Action: [ses:SendEmail]
+                Resource: !Sub arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*
+                Condition:
+                  StringEquals:
+                    ses:FromAddress: !Ref SesFromEmail
+          - !Ref AWS::NoValue
+      Events:
+        DispatchNotification:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/notifications/dispatch
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+
+  # Cloud-parity Organizer & Coordinator CRUD API Lambda
+  OrganizerApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub shaadiflow-organizer-api-${Environment}
+      CodeUri: ../dist-lambdas/organizerApi/
+      Handler: index.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ShaadiFlowTable
+      Events:
+        Health:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/health
+            Method: GET
+        PublicAwsStatus:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/public/aws-status
+            Method: GET
+        Overview:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/overview
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ListGuests:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/guests
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        CreateGuest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/guests
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        UpdateGuest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/guests/{guestId}
+            Method: PATCH
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        DeleteGuest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/guests/{guestId}
+            Method: DELETE
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        GetVenue:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/venue
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        PutVenue:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/venue
+            Method: PUT
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ListInvitations:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/invitations
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        RegenerateInvitation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/invitations/{invId}/regenerate
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        RevokeInvitation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/invitations/{invId}/revoke
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        CoordinatorView:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/coordinator
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        SettingsView:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/settings
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        SeatingView:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/seating/{eventId}
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ApprovePlan:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/seating/versions/{versionId}/approve
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
 
   # AWS Step Functions Orchestration State Machine
   OptimizationStateMachine:
@@ -215,7 +468,7 @@ Resources:
       DefinitionUri: state-machine/shaadiflow-optimizer.asl.json
       DefinitionSubstitutions:
         ValidateGuestsLambdaArn: !GetAtt ConstraintValidatorFunction.Arn
-        ValidatePreferencesLambdaArn: !GetAtt InvitationValidatorFunction.Arn
+        ValidatePreferencesLambdaArn: !GetAtt SlotAllocatorFunction.Arn
         CheckConstraintsLambdaArn: !GetAtt ConstraintValidatorFunction.Arn
         GenerateScheduleLambdaArn: !GetAtt SlotAllocatorFunction.Arn
         OptimizeSlotsLambdaArn: !GetAtt SlotAllocatorFunction.Arn
@@ -228,8 +481,6 @@ Resources:
         - LambdaInvokePolicy:
             FunctionName: !Ref ConstraintValidatorFunction
         - LambdaInvokePolicy:
-            FunctionName: !Ref InvitationValidatorFunction
-        - LambdaInvokePolicy:
             FunctionName: !Ref SlotAllocatorFunction
         - LambdaInvokePolicy:
             FunctionName: !Ref SeatingOptimizerFunction
@@ -238,9 +489,61 @@ Resources:
         - LambdaInvokePolicy:
             FunctionName: !Ref NotificationDispatcherFunction
 
+  # Explicit 14-day CloudWatch Log Retention for ALL Lambdas (prevents unbounded log costs)
+  RsvpProcessorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/shaadiflow-rsvp-processor-${Environment}
+      RetentionInDays: 14
+  InvitationValidatorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/shaadiflow-invitation-validator-${Environment}
+      RetentionInDays: 14
+  GuestImporterLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/shaadiflow-guest-importer-${Environment}
+      RetentionInDays: 14
+  SlotAllocatorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/shaadiflow-slot-allocator-${Environment}
+      RetentionInDays: 14
+  SeatingOptimizerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/shaadiflow-seating-optimizer-${Environment}
+      RetentionInDays: 14
+  ConstraintValidatorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/shaadiflow-constraint-validator-${Environment}
+      RetentionInDays: 14
+  ReportGeneratorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/shaadiflow-report-generator-${Environment}
+      RetentionInDays: 14
+  NotificationDispatcherLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/shaadiflow-notification-dispatcher-${Environment}
+      RetentionInDays: 14
+  OrganizerApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/shaadiflow-organizer-api-${Environment}
+      RetentionInDays: 14
+
 Outputs:
+  HttpApiUrl:
+    Description: Production API Gateway HTTP API endpoint (configure as VITE_API_BASE_URL in Amplify)
+    Value: !Sub https://${ShaadiFlowHttpApi}.execute-api.${AWS::Region}.amazonaws.com/api
   UserPoolId:
     Value: !Ref ShaadiFlowUserPool
+  UserPoolClientId:
+    Value: !Ref ShaadiFlowUserPoolClient
   TableName:
     Value: !Ref ShaadiFlowTable
   ExportsBucketName:

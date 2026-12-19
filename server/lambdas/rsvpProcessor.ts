@@ -1,13 +1,16 @@
 import crypto from 'node:crypto';
-import { getDb } from '../db/database.js';
+import type { DietaryType, RsvpStatus } from '../../shared/types.js';
 import { hashInviteToken } from '../services/auth.js';
+import { getStore } from '../storage/storeFactory.js';
+import type { ShaadiFlowStore } from '../storage/types.js';
+import { jsonResponse, parseEventBody, publishEventBridgeEvent, type ApiGatewayHttpEvent } from './_http.js';
 
 export interface RsvpSubmissionInput {
-  token: string;
+  token?: string;
   members: Array<{
     guestId: string;
-    rsvpStatus: 'confirmed' | 'declined' | 'late_confirmed';
-    dietary?: string;
+    rsvpStatus: RsvpStatus;
+    dietary?: DietaryType;
     allergies?: string;
     needsWheelchair?: boolean;
     prefersWarm?: boolean;
@@ -30,96 +33,128 @@ export interface RsvpSubmissionInput {
   }>;
 }
 
-export async function handler(input: RsvpSubmissionInput) {
-  const db = getDb();
-  const inv = db.prepare('SELECT * FROM invitations WHERE token_hash = ?').get(hashInviteToken(input.token)) as Record<string, unknown> | undefined;
-  if (!inv || inv.status === 'revoked') {
-    return { statusCode: 403, body: JSON.stringify({ error: 'Invalid or revoked invitation link' }) };
+export async function handler(
+  event: ApiGatewayHttpEvent & Partial<RsvpSubmissionInput>,
+  storeOverride?: ShaadiFlowStore
+) {
+  const origin = event?.headers?.origin || event?.headers?.Origin;
+  const input = parseEventBody<RsvpSubmissionInput>(event);
+  const token = event?.pathParameters?.token ?? input.token;
+
+  if (!token) {
+    return jsonResponse(400, { error: 'Invitation token is required.' }, origin);
   }
+  if (!Array.isArray(input.members) || input.members.length === 0) {
+    return jsonResponse(400, { error: 'At least one household member response is required.' }, origin);
+  }
+
+  const store = await getStore(storeOverride);
+  const inv = await store.getInvitationByTokenHash(hashInviteToken(token));
+  if (!inv) {
+    return jsonResponse(404, { error: 'Invitation link not found.' }, origin);
+  }
+  if (inv.status === 'revoked') {
+    return jsonResponse(403, { error: 'Invitation link has been revoked.' }, origin);
+  }
+  if (new Date(inv.expiresAt).getTime() < Date.now()) {
+    return jsonResponse(410, { error: 'Invitation link has expired.' }, origin);
+  }
+
   const now = new Date().toISOString();
-  const householdId = String(inv.household_id);
-  const weddingId = String(inv.wedding_id);
+  const householdMembers = await store.listGuestsByHousehold(inv.weddingId, inv.householdId);
+  const allowedIds = new Set(householdMembers.map((g) => g.id));
 
-  // Scope enforcement: only update guests belonging to THIS household
-  const allowedIds = new Set(
-    (db.prepare('SELECT id FROM guests WHERE household_id = ?').all(householdId) as Array<{ id: string }>).map((r) => r.id)
-  );
-
+  // Strict household isolation check: reject ANY cross-household tampering!
   for (const m of input.members) {
-    if (!allowedIds.has(m.guestId)) continue;
-    db.prepare(`
-      UPDATE guests SET
-        rsvp_status = ?,
-        dietary = COALESCE(?, dietary),
-        allergies = COALESCE(?, allergies),
-        needs_wheelchair = COALESCE(?, needs_wheelchair),
-        prefers_warm = COALESCE(?, prefers_warm),
-        prefers_quiet = COALESCE(?, prefers_quiet),
-        avoid_draught = COALESCE(?, avoid_draught),
-        special_notes = COALESCE(?, special_notes),
-        event_ids_json = COALESCE(?, event_ids_json),
-        updated_at = ?
-      WHERE id = ? AND household_id = ?
-    `).run(
-      m.rsvpStatus,
-      m.dietary ?? null,
-      m.allergies ?? null,
-      typeof m.needsWheelchair === 'boolean' ? (m.needsWheelchair ? 1 : 0) : null,
-      typeof m.prefersWarm === 'boolean' ? (m.prefersWarm ? 1 : 0) : null,
-      typeof m.prefersQuiet === 'boolean' ? (m.prefersQuiet ? 1 : 0) : null,
-      typeof m.avoidDraught === 'boolean' ? (m.avoidDraught ? 1 : 0) : null,
-      m.specialNotes ?? null,
-      m.eventIds ? JSON.stringify(m.eventIds) : null,
-      now,
+    if (!allowedIds.has(m.guestId)) {
+      return jsonResponse(
+        403,
+        { error: 'Unauthorized guest modification attempt detected.' },
+        origin
+      );
+    }
+  }
+
+  let updatedCount = 0;
+  for (const m of input.members) {
+    const ok = await store.updateGuestFields(
+      inv.weddingId,
+      inv.householdId,
       m.guestId,
-      householdId
+      {
+        rsvpStatus: m.rsvpStatus,
+        dietary: m.dietary,
+        allergies: m.allergies,
+        needsWheelchair: m.needsWheelchair,
+        prefersWarm: m.prefersWarm,
+        prefersQuiet: m.prefersQuiet,
+        avoidDraught: m.avoidDraught,
+        specialNotes: m.specialNotes,
+        eventIds: m.eventIds,
+      },
+      now
     );
+    if (ok) updatedCount++;
   }
 
   for (const pref of input.eventPreferences ?? []) {
     if (!allowedIds.has(pref.guestId)) continue;
-    db.prepare(`
-      INSERT INTO guest_event_preferences (
-        id, wedding_id, guest_id, household_id, event_id, attending,
-        first_choice_slot_id, second_choice_slot_id, third_choice_slot_id,
-        flexible_timing, arrival_window, departure_window, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(guest_id, event_id) DO UPDATE SET
-        attending = excluded.attending,
-        first_choice_slot_id = excluded.first_choice_slot_id,
-        second_choice_slot_id = excluded.second_choice_slot_id,
-        third_choice_slot_id = excluded.third_choice_slot_id,
-        flexible_timing = excluded.flexible_timing,
-        arrival_window = excluded.arrival_window,
-        departure_window = excluded.departure_window,
-        notes = excluded.notes
-    `).run(
-      `pref_${crypto.randomUUID().slice(0, 10)}`,
-      weddingId,
-      pref.guestId,
-      householdId,
-      pref.eventId,
-      pref.attending ? 1 : 0,
-      pref.firstChoiceSlotId ?? null,
-      pref.secondChoiceSlotId ?? null,
-      pref.thirdChoiceSlotId ?? null,
-      pref.flexibleTiming ? 1 : 0,
-      pref.arrivalWindow ?? '',
-      pref.departureWindow ?? '',
-      pref.notes ?? ''
-    );
+    await store.upsertEventPreference({
+      weddingId: inv.weddingId,
+      householdId: inv.householdId,
+      guestId: pref.guestId,
+      eventId: pref.eventId,
+      attending: pref.attending,
+      firstChoiceSlotId: pref.firstChoiceSlotId ?? null,
+      secondChoiceSlotId: pref.secondChoiceSlotId ?? null,
+      thirdChoiceSlotId: pref.thirdChoiceSlotId ?? null,
+      flexibleTiming: Boolean(pref.flexibleTiming),
+      arrivalWindow: pref.arrivalWindow ?? '',
+      departureWindow: pref.departureWindow ?? '',
+      notes: pref.notes ?? '',
+    });
   }
 
-  db.prepare(`UPDATE invitations SET status = 'submitted', submitted_at = ? WHERE id = ?`).run(now, String(inv.id));
-  db.prepare(`INSERT INTO rsvp_submissions (id, wedding_id, household_id, invitation_id, is_late, payload_json, submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
-    `rsvp_${crypto.randomUUID().slice(0, 10)}`,
-    weddingId,
-    householdId,
-    String(inv.id),
-    0,
-    JSON.stringify(input),
-    now
-  );
+  await store.markInvitationSubmitted(inv.id, inv.weddingId, now);
+  await store.saveRsvpSubmission({
+    id: `rsvp_${crypto.randomUUID().slice(0, 10)}`,
+    weddingId: inv.weddingId,
+    householdId: inv.householdId,
+    invitationId: inv.id,
+    isLate: input.members.some((m) => m.rsvpStatus === 'late_confirmed'),
+    payload: { members: input.members.length },
+    submittedAt: now,
+  });
 
-  return { statusCode: 200, body: JSON.stringify({ success: true, householdId, submittedAt: now }) };
+  await store.saveNotification({
+    id: `notif_${crypto.randomUUID().slice(0, 10)}`,
+    weddingId: inv.weddingId,
+    type: 'rsvp',
+    title: 'Household RSVP submitted',
+    message: `${updatedCount} guest response(s) saved securely via invitation link.`,
+    severity: 'info',
+    isRead: false,
+    linkPath: '/app/rsvps',
+    createdAt: now,
+  });
+
+  const busResult = await publishEventBridgeEvent('rsvp.submitted', {
+    weddingId: inv.weddingId,
+    householdId: inv.householdId,
+    updatedMembers: updatedCount,
+    submittedAt: now,
+  });
+
+  return jsonResponse(
+    200,
+    {
+      success: true,
+      storageMode: store.mode,
+      householdId: inv.householdId,
+      updatedMembers: updatedCount,
+      eventBridgeMode: busResult.mode,
+      submittedAt: now,
+    },
+    origin
+  );
 }

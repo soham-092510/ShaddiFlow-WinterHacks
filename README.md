@@ -184,10 +184,11 @@ flowchart LR
 | AWS Service | Repository Artifact | Role |
 |---|---|---|
 | **AWS Amplify** | `amplify.yml` | Frontend build, hosting, and security headers (`X-Frame-Options`, `nosniff`, `Referrer-Policy`) |
-| **AWS Step Functions** | `aws/state-machine/shaadiflow-optimizer.asl.json` | 10-stage ASL orchestration with `Choice`, exponential `Retry`, and `Catch` failure routing |
-| **AWS Lambda** | `server/lambdas/*.ts` | 8 modular handlers (`rsvpProcessor`, `invitationValidator`, `guestImporter`, `slotAllocator`, `seatingOptimizer`, `constraintValidator`, `reportGenerator`, `notificationDispatcher`) |
-| **Amazon Cognito** | `aws/template.yaml` | User Pool and SPA client for organizer and coordinator auth |
-| **Amazon DynamoDB** | `aws/template.yaml` | Single-table `PAY_PER_REQUEST` store with `GSI1` and point-in-time recovery |
+| **AWS Step Functions** | `aws/state-machine/shaadiflow-optimizer.asl.json` | 10-stage ASL orchestration with `Choice`, `ResultPath`, `States.StringToJson`, exponential `Retry`, and `Catch` failure routing |
+| **AWS Lambda** | `server/lambdas/*.ts` | 9 modular handlers (`rsvpProcessor`, `invitationValidator`, `guestImporter`, `slotAllocator`, `seatingOptimizer`, `constraintValidator`, `reportGenerator`, `notificationDispatcher`, `organizerApi`) |
+| **Amazon Cognito** | `aws/template.yaml` | User Pool, SPA client, `organizer`/`coordinator` groups, and `CognitoJwtAuthorizer` on all protected API Gateway routes |
+| **Amazon DynamoDB** | `aws/template.yaml` | Single-table `PAY_PER_REQUEST` store with `GSI1`, PITR, and idempotent 400-guest seeder (`scripts/seed-dynamodb.ts`) |
+| **Amazon CloudWatch Logs** | `aws/template.yaml` | 9 explicit Lambda log groups configured with 14-day retention (`RetentionInDays: 14`) |
 | **Amazon S3** | `aws/template.yaml` | Private encrypted exports bucket with 30-day lifecycle expiration |
 | **Amazon EventBridge** | `aws/template.yaml` | Custom event bus for RSVP and approval-required events |
 | **Amazon SES** | `server/services/awsAdapters.ts` | Email provider adapter (honestly remains queued locally until SES credentials are provided) |
@@ -255,16 +256,16 @@ All checks executed locally against the seeded **400-guest Sharma & Kapoor Winte
 | Check | Command / Target | Result |
 |---|---|---|
 | TypeScript typecheck | `npm run typecheck` | Passed (0 errors client and server) |
-| Automated test suite | `npm test` | Passed (7/7 tests in `1.35s`) |
-| Production build | `npm run build` | Passed (`dist/` and `dist-server/`) |
+| Automated test suite | `npm test` | Passed (17/17 tests: optimizer, SQLite, security, DynamoDB adapter, idempotent 400-guest seed, Cognito RBAC `401`/`403`, CRUD, Step Functions ASL contract, SAM template audit, `VITE_API_BASE_URL`, and Lambda cold-start bundles) |
+| Production build | `npm run build` | Passed (`dist/`, `dist-server/`, and 9 self-contained `dist-lambdas/*/index.mjs` bundles via `esbuild`) |
 | Baseline optimizer (`v1`) | Royal Winter Lunch (`380` confirmed) | `380/380` seated, `0` hard violations, `99.6%` satisfaction, `100%` wheelchair, `100%` draught shield, `12/12` keep-apart |
 | Late RSVP pipeline (`v2`) | `POST /demo/late-rsvp` (Bhatia Family `+4`) | `succeeded`, `10` states executed, `384/384` seated, `0` hard violations, `100%` wheelchair, locked VIP seats unmoved, `v1` left approved |
 | Determinism test | Repeated seed `4242` | Bit-identical table assignments |
 | Slot capacity test | `slotOptimizer.ts` | `0` overbooked slots |
 | Security and RBAC | Smoke test | Coordinator -> settings `403`, invalid invite token `404`, CSV formula injection neutralized |
 | AWS SAM template validation | `sam validate --lint --template-file aws/template.yaml` | Passed (`SAM CLI 1.175.0`, valid SAM template, exit `0`) |
-| AWS SAM build | `sam build --template-file aws/template.yaml` | Succeeded (`8` `nodejs22.x` Lambda functions built into `.aws-sam/build`, exit `0`) |
-| Step Functions ASL graph | Structural + substitution audit | `13/13` reachable states, `10/10` substitutions matched, `0` errors |
+| AWS SAM build | `sam build --template-file aws/template.yaml` | Succeeded (9 self-contained `nodejs22.x` Lambda bundles `2.6 KB - 65.1 KB` built into `.aws-sam/build`, exit `0`) |
+| Step Functions ASL graph | Structural + contract audit | `13/13` reachable states, `10/10` substitutions matched, `ResultPath` + `States.StringToJson` verified, `0` errors |
 | Browser verification | `http://localhost:3001` | `0` console errors, `0` failed requests (`HTTP >= 400`), `9/9` viewport overflow checks passed |
 
 ---
@@ -329,7 +330,9 @@ sam deploy --guided
 ```
 
 3. Connect this GitHub repository to **AWS Amplify Hosting**; Amplify automatically detects `amplify.yml` to build and serve `dist/`.
-4. Set environment variables from `.env.example` (`AWS_REGION`, `AWS_STEP_FUNCTIONS_ARN`, `AWS_DYNAMODB_TABLE`, `AWS_S3_EXPORTS_BUCKET`, `AWS_SES_FROM_EMAIL`, `AWS_COGNITO_USER_POOL_ID`, `AWS_COGNITO_CLIENT_ID`, and a strong `SESSION_SECRET`).
+See [docs/AWS_DEPLOYMENT.md](docs/AWS_DEPLOYMENT.md) for the exact AWS resource list, estimated monthly costs, required IAM permissions, unresolved risks, deployment commands, and rollback steps.
+
+4. Set environment variables from `.env.example` (`VITE_API_BASE_URL` on Amplify; `STORAGE_MODE=dynamodb`, `DYNAMODB_TABLE`, `EXPORTS_BUCKET`, `EVENT_BUS_NAME`, `AWS_SES_FROM_EMAIL`, and `SESSION_SECRET` on the backend).
 
 ---
 
