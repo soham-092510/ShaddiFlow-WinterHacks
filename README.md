@@ -262,7 +262,10 @@ All checks executed locally against the seeded **400-guest Sharma & Kapoor Winte
 | Determinism test | Repeated seed `4242` | Bit-identical table assignments |
 | Slot capacity test | `slotOptimizer.ts` | `0` overbooked slots |
 | Security and RBAC | Smoke test | Coordinator -> settings `403`, invalid invite token `404`, CSV formula injection neutralized |
-| Browser verification | `http://localhost:3001` | `0` console errors, `0` failed requests (`HTTP >= 400`), screenshots captured |
+| AWS SAM template validation | `sam validate --lint --template-file aws/template.yaml` | Passed (`SAM CLI 1.175.0`, valid SAM template, exit `0`) |
+| AWS SAM build | `sam build --template-file aws/template.yaml` | Succeeded (`8` `nodejs22.x` Lambda functions built into `.aws-sam/build`, exit `0`) |
+| Step Functions ASL graph | Structural + substitution audit | `13/13` reachable states, `10/10` substitutions matched, `0` errors |
+| Browser verification | `http://localhost:3001` | `0` console errors, `0` failed requests (`HTTP >= 400`), `9/9` viewport overflow checks passed |
 
 ---
 
