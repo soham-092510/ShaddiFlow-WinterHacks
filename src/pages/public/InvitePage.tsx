@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
   CheckCircle,
   CalendarBlank,
@@ -13,6 +14,7 @@ import {
 } from '@phosphor-icons/react';
 import { apiFetch } from '@/lib/api';
 import { Badge, Button, Card, ShaadiLogo, Skeleton } from '@/components/ui/primitives';
+import { SF_EASE, SF_SPRING } from '@/components/motion/MotionPrimitives';
 
 interface InviteData {
   invitation: {
@@ -242,23 +244,34 @@ export function InvitePage() {
 
       <div className="max-w-2xl mx-auto px-4 -mt-6 relative z-20">
         {submitted ? (
-          <Card className="p-8 text-center">
-            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[#E8F1ED] text-[#0E4D3A]">
-              <CheckCircle size={32} weight="fill" />
-            </div>
-            <h2 className="heading-5 text-[#1C1917]">RSVP confirmed for {data.household.name}</h2>
-            <p className="body-6 text-[#4F4942] mt-2 max-w-md mx-auto">
-              Thank you for sharing your timing, meal, and comfort preferences. Our intelligent seating planner will keep your household together and honor your accessibility needs.
-            </p>
-            <div className="mt-6 flex flex-wrap justify-center gap-3">
-              <Button variant="outline" onClick={() => setSubmitted(false)}>
-                Edit preferences
-              </Button>
-              <Link to="/">
-                <Button>Back to ShaadiFlow</Button>
-              </Link>
-            </div>
-          </Card>
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ duration: 0.4, ease: SF_EASE }}
+          >
+            <Card className="p-8 text-center">
+              <motion.div
+                initial={{ scale: 0.6, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ ...SF_SPRING, delay: 0.1 }}
+                className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[#E8F1ED] text-[#0E4D3A]"
+              >
+                <CheckCircle size={32} weight="fill" />
+              </motion.div>
+              <h2 className="heading-5 text-[#1C1917]">RSVP confirmed for {data.household.name}</h2>
+              <p className="body-6 text-[#4F4942] mt-2 max-w-md mx-auto">
+                Thank you for sharing your timing, meal, and comfort preferences. Our intelligent seating planner will keep your household together and honor your accessibility needs.
+              </p>
+              <div className="mt-6 flex flex-wrap justify-center gap-3">
+                <Button variant="outline" onClick={() => setSubmitted(false)}>
+                  Edit preferences
+                </Button>
+                <Link to="/">
+                  <Button>Back to ShaadiFlow</Button>
+                </Link>
+              </div>
+            </Card>
+          </motion.div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-5">
             <Card className="p-5 sm:p-6">
@@ -288,7 +301,7 @@ export function InvitePage() {
                       <h3 className="text-base font-semibold text-[#1C1917]">{m.fullName}</h3>
                       <p className="caption-5 text-[#7A7269]">{m.relationship}</p>
                     </div>
-                    <div className="flex rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] p-0.5">
+                    <div className="relative flex rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] p-0.5">
                       <button
                         type="button"
                         onClick={() =>
@@ -296,11 +309,14 @@ export function InvitePage() {
                             prev.map((x, i) => (i === idx ? { ...x, rsvpStatus: 'confirmed' } : x))
                           )
                         }
-                        className={`px-3 py-1 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
-                          m.rsvpStatus !== 'declined' ? 'bg-[#0E4D3A] text-white' : 'text-[#4F4942]'
+                        className={`relative px-3 py-1 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                          m.rsvpStatus !== 'declined' ? 'text-white' : 'text-[#4F4942]'
                         }`}
                       >
-                        Attending
+                        {m.rsvpStatus !== 'declined' && (
+                          <motion.span layoutId={`rsvp-pill-${m.id}`} transition={SF_SPRING} className="absolute inset-0 rounded-md bg-[#0E4D3A]" />
+                        )}
+                        <span className="relative z-10">Attending</span>
                       </button>
                       <button
                         type="button"
@@ -309,17 +325,27 @@ export function InvitePage() {
                             prev.map((x, i) => (i === idx ? { ...x, rsvpStatus: 'declined' } : x))
                           )
                         }
-                        className={`px-3 py-1 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
-                          m.rsvpStatus === 'declined' ? 'bg-[#B8646C] text-white' : 'text-[#4F4942]'
+                        className={`relative px-3 py-1 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                          m.rsvpStatus === 'declined' ? 'text-white' : 'text-[#4F4942]'
                         }`}
                       >
-                        Decline
+                        {m.rsvpStatus === 'declined' && (
+                          <motion.span layoutId={`rsvp-pill-${m.id}`} transition={SF_SPRING} className="absolute inset-0 rounded-md bg-[#B8646C]" />
+                        )}
+                        <span className="relative z-10">Decline</span>
                       </button>
                     </div>
                   </div>
 
+                  <AnimatePresence initial={false}>
                   {m.rsvpStatus !== 'declined' && (
-                    <div className="space-y-4 border-t border-[#EFE8DC] pt-4">
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: 0.28, ease: SF_EASE }}
+                      className="space-y-4 border-t border-[#EFE8DC] pt-4 overflow-hidden"
+                    >
                       {/* Meal & Allergies */}
                       <div className="grid sm:grid-cols-2 gap-3">
                         <div>
@@ -440,8 +466,9 @@ export function InvitePage() {
                           })}
                         </div>
                       </div>
-                    </div>
+                    </motion.div>
                   )}
+                  </AnimatePresence>
                 </Card>
               ))}
             </div>

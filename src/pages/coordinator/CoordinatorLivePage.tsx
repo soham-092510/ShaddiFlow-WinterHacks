@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { DEMO_WEDDING_ID, labelizeDietary } from '@/lib/utils';
 import { Badge, Button, Card, ShaadiLogo, Skeleton } from '@/components/ui/primitives';
+import { AnimatedNumber } from '@/components/motion/MotionPrimitives';
 
 interface CoordinatorGuest {
   id: string;
@@ -105,9 +106,11 @@ export function CoordinatorLivePage() {
                 { key: 'seated', label: 'Seated', val: data.checkInStats.seated },
                 { key: 'checked_out', label: 'Departed', val: data.checkInStats.checked_out },
               ].map((s) => (
-                <Card key={s.key} className="p-4 text-center">
+                <Card key={s.key} className="p-4 text-center sf-card-lift">
                   <p className="caption-5 text-[#7A7269]">{s.label}</p>
-                  <p className="font-mono text-2xl font-semibold text-[#0E4D3A] tabular-nums mt-0.5">{s.val}</p>
+                  <p className="font-mono text-2xl font-semibold text-[#0E4D3A] tabular-nums mt-0.5">
+                    <AnimatedNumber value={s.val ?? 0} />
+                  </p>
                 </Card>
               ))}
             </div>

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
   House,
   UsersThree,
@@ -24,6 +25,7 @@ import { useAuth } from '@/lib/auth';
 import { Badge, Button, ShaadiLogo } from '@/components/ui/primitives';
 import { cn, DEMO_WEDDING_ID } from '@/lib/utils';
 import { apiFetch } from '@/lib/api';
+import { PageTransition, SF_EASE, SF_SPRING, StatusPulse } from '@/components/motion/MotionPrimitives';
 
 const NAV_ITEMS = [
   { label: 'Overview', to: '/app', icon: House, end: true },
@@ -90,22 +92,26 @@ export function AppShell() {
         <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-0.5" aria-label="Organizer navigation">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
+            const isActive = item.end ? location.pathname === item.to : location.pathname.startsWith(item.to);
             return (
               <NavLink
                 key={item.to}
                 to={item.to}
                 end={item.end}
-                className={({ isActive }) =>
-                  cn(
-                    'flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-200',
-                    isActive
-                      ? 'bg-[#E8F1ED] text-[#0E4D3A]'
-                      : 'text-[#4F4942] hover:bg-[#F2ECE1] hover:text-[#1C1917]'
-                  )
-                }
+                className={cn(
+                  'relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-200',
+                  isActive ? 'text-[#0E4D3A]' : 'text-[#4F4942] hover:bg-[#F2ECE1]/70 hover:text-[#1C1917]'
+                )}
               >
-                <Icon size={18} weight="duotone" />
-                <span>{item.label}</span>
+                {isActive && (
+                  <motion.span
+                    layoutId="sidebar-active-pill"
+                    transition={SF_SPRING}
+                    className="absolute inset-0 rounded-lg bg-[#E8F1ED] -z-0"
+                  />
+                )}
+                <Icon size={18} weight={isActive ? 'fill' : 'duotone'} className="relative z-10" />
+                <span className="relative z-10">{item.label}</span>
               </NavLink>
             );
           })}
@@ -140,41 +146,56 @@ export function AppShell() {
       </aside>
 
       {/* Mobile Drawer */}
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="fixed inset-0 bg-[#1C1917]/40 backdrop-blur-xs" onClick={() => setMobileOpen(false)} />
-          <aside className="relative w-72 max-w-[85vw] bg-white border-r border-[#E5DDD0] flex flex-col z-10 h-full">
-            <div className="flex h-16 items-center justify-between px-5 border-b border-[#EFE8DC]">
-              <ShaadiLogo />
-              <button onClick={() => setMobileOpen(false)} className="p-1.5 rounded-lg hover:bg-[#F2ECE1]" aria-label="Close menu">
-                <X size={20} />
-              </button>
-            </div>
-            <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    end={item.end}
-                    onClick={() => setMobileOpen(false)}
-                    className={({ isActive }) =>
-                      cn(
-                        'flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium',
-                        isActive ? 'bg-[#E8F1ED] text-[#0E4D3A]' : 'text-[#4F4942] hover:bg-[#F2ECE1]'
-                      )
-                    }
-                  >
-                    <Icon size={18} weight="duotone" />
-                    <span>{item.label}</span>
-                  </NavLink>
-                );
-              })}
-            </nav>
-          </aside>
-        </div>
-      )}
+      <AnimatePresence>
+        {mobileOpen && (
+          <div className="fixed inset-0 z-50 lg:hidden flex">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="fixed inset-0 bg-[#1C1917]/40 backdrop-blur-xs"
+              onClick={() => setMobileOpen(false)}
+            />
+            <motion.aside
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ duration: 0.28, ease: SF_EASE }}
+              className="relative w-72 max-w-[85vw] bg-white border-r border-[#E5DDD0] flex flex-col z-10 h-full shadow-2xl"
+            >
+              <div className="flex h-16 items-center justify-between px-5 border-b border-[#EFE8DC]">
+                <ShaadiLogo />
+                <button onClick={() => setMobileOpen(false)} className="p-1.5 rounded-lg hover:bg-[#F2ECE1]" aria-label="Close menu">
+                  <X size={20} />
+                </button>
+              </div>
+              <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
+                {NAV_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      end={item.end}
+                      onClick={() => setMobileOpen(false)}
+                      className={({ isActive }) =>
+                        cn(
+                          'flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium',
+                          isActive ? 'bg-[#E8F1ED] text-[#0E4D3A]' : 'text-[#4F4942] hover:bg-[#F2ECE1]'
+                        )
+                      }
+                    >
+                      <Icon size={18} weight="duotone" />
+                      <span>{item.label}</span>
+                    </NavLink>
+                  );
+                })}
+              </nav>
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
@@ -208,7 +229,8 @@ export function AppShell() {
               />
             </form>
 
-            <Badge tone="gold" className="hidden xl:inline-flex">
+            <Badge tone="gold" className="hidden xl:inline-flex gap-1.5">
+              <StatusPulse tone="gold" />
               Local AWS Runner
             </Badge>
 
@@ -231,7 +253,9 @@ export function AppShell() {
         </header>
 
         <main id="main-content" className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1440px] w-full mx-auto">
-          <Outlet />
+          <PageTransition key={location.pathname}>
+            <Outlet />
+          </PageTransition>
         </main>
       </div>
     </div>

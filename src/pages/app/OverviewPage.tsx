@@ -26,6 +26,7 @@ import {
 import { apiFetch } from '@/lib/api';
 import { DEMO_WEDDING_ID, formatDateTime, labelizeDietary } from '@/lib/utils';
 import { Badge, Button, Card, Skeleton } from '@/components/ui/primitives';
+import { AnimatedNumber, StaggerGroup, StaggerItem } from '@/components/motion/MotionPrimitives';
 
 interface OverviewResponse {
   wedding: {
@@ -124,10 +125,10 @@ export function OverviewPage() {
 
   const m = data.metrics;
   const kpis = [
-    { label: 'Confirmed guests', value: `${m.confirmedGuests} / ${m.totalInvited}`, sub: `${m.pendingRsvps} pending · ${m.declinedGuests} declined`, icon: CheckCircle, tone: 'emerald' as const },
-    { label: 'Seats assigned', value: `${m.assignedSeats} / ${m.seatingCapacity}`, sub: m.unassignedGuests > 0 ? `${m.unassignedGuests} awaiting placement` : 'All confirmed seated', icon: UsersThree, tone: m.unassignedGuests > 0 ? 'gold' as const : 'emerald' as const },
-    { label: 'Wheelchair & elders', value: `${m.wheelchairNeeds} WC`, sub: `${m.elderlyGuests} senior guests protected`, icon: Wheelchair, tone: 'teal' as const },
-    { label: 'Hard conflicts', value: `${m.hardViolations}`, sub: `${m.keepApartPairs} keep-apart pairs enforced`, icon: ShieldWarning, tone: m.hardViolations > 0 ? 'rose' as const : 'emerald' as const },
+    { label: 'Confirmed guests', num: m.confirmedGuests, denom: ` / ${m.totalInvited}`, sub: `${m.pendingRsvps} pending · ${m.declinedGuests} declined`, icon: CheckCircle },
+    { label: 'Seats assigned', num: m.assignedSeats, denom: ` / ${m.seatingCapacity}`, sub: m.unassignedGuests > 0 ? `${m.unassignedGuests} awaiting placement` : 'All confirmed seated', icon: UsersThree },
+    { label: 'Wheelchair & elders', num: m.wheelchairNeeds, denom: ' WC', sub: `${m.elderlyGuests} senior guests protected`, icon: Wheelchair },
+    { label: 'Hard conflicts', num: m.hardViolations, denom: '', sub: `${m.keepApartPairs} keep-apart pairs enforced`, icon: ShieldWarning },
   ];
 
   return (
@@ -175,23 +176,28 @@ export function OverviewPage() {
       )}
 
       {/* KPI Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <StaggerGroup className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" stagger={0.055}>
         {kpis.map((k) => {
           const Icon = k.icon;
           return (
-            <Card key={k.label} className="p-5">
-              <div className="flex items-start justify-between">
-                <span className="caption-4 text-[#7A7269]">{k.label}</span>
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#F2ECE1] text-[#0E4D3A]">
-                  <Icon size={17} weight="duotone" />
-                </span>
-              </div>
-              <p className="font-mono text-2xl font-semibold text-[#1C1917] tabular-nums mt-2">{k.value}</p>
-              <p className="caption-5 text-[#7A7269] mt-1">{k.sub}</p>
-            </Card>
+            <StaggerItem key={k.label}>
+              <Card className="p-5 sf-card-lift h-full">
+                <div className="flex items-start justify-between">
+                  <span className="caption-4 text-[#7A7269]">{k.label}</span>
+                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#F2ECE1] text-[#0E4D3A]">
+                    <Icon size={17} weight="duotone" />
+                  </span>
+                </div>
+                <p className="font-mono text-2xl font-semibold text-[#1C1917] tabular-nums mt-2">
+                  <AnimatedNumber value={k.num} />
+                  {k.denom}
+                </p>
+                <p className="caption-5 text-[#7A7269] mt-1">{k.sub}</p>
+              </Card>
+            </StaggerItem>
           );
         })}
-      </div>
+      </StaggerGroup>
 
       {/* Charts Grid (6 real data-backed interactive charts!) */}
       <div className="grid lg:grid-cols-2 gap-5">

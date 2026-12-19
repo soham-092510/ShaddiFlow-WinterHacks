@@ -1508,7 +1508,7 @@ export function createApiRouter(): Router {
   router.get('/weddings/:weddingId/coordinator', (req, res) => {
     const db = getDb();
     const weddingId = req.params.weddingId;
-    const guests = (db.prepare('SELECT * FROM guests WHERE wedding_id = ? AND rsvp_status IN ("confirmed","late_confirmed") ORDER BY full_name').all(weddingId) as Array<Record<string, unknown>>).map(mapGuestRow);
+    const guests = (db.prepare(`SELECT * FROM guests WHERE wedding_id = ? AND rsvp_status IN ('confirmed','late_confirmed') ORDER BY full_name`).all(weddingId) as Array<Record<string, unknown>>).map(mapGuestRow);
     const tables = (db.prepare(`SELECT * FROM venue_elements WHERE wedding_id = ? AND kind = 'table'`).all(weddingId) as Array<Record<string, unknown>>).map(mapElementRow);
     const slots = (db.prepare('SELECT * FROM event_slots WHERE wedding_id = ? AND event_id = ? ORDER BY start_time').all(weddingId, DEMO_EVENTS.lunch) as Array<Record<string, unknown>>).map(mapSlotRow);
     const approved = db.prepare(`SELECT * FROM plan_versions WHERE wedding_id = ? AND event_id = ? AND status = 'approved' ORDER BY version_number DESC LIMIT 1`).get(weddingId, DEMO_EVENTS.lunch) as Record<string, unknown> | undefined;

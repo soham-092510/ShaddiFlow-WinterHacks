@@ -1,5 +1,7 @@
 import React from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import { cn } from '@/lib/utils';
+import { SF_EASE } from '@/components/motion/MotionPrimitives';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger' | 'gold';
@@ -146,17 +148,23 @@ export function Toast({
     gold: 'bg-[#8A6724] text-white border-[#73551D]',
   };
   return (
-    <div
-      role="status"
-      className={cn(
-        'fixed bottom-5 right-5 z-[90] flex items-center gap-3 rounded-xl border px-4 py-3 text-sm font-medium shadow-lg',
-        styles[tone]
-      )}
-    >
-      <span>{message}</span>
-      <button onClick={onClose} className="ml-1 opacity-80 hover:opacity-100 cursor-pointer" aria-label="Dismiss notification">
-        ×
-      </button>
-    </div>
+    <AnimatePresence>
+      <motion.div
+        role="status"
+        initial={{ opacity: 0, y: 16, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 10, scale: 0.96 }}
+        transition={{ duration: 0.24, ease: SF_EASE }}
+        className={cn(
+          'fixed bottom-5 right-5 z-[90] flex items-center gap-3 rounded-xl border px-4 py-3 text-sm font-medium shadow-[0_12px_32px_rgba(28,25,23,0.18)]',
+          styles[tone]
+        )}
+      >
+        <span>{message}</span>
+        <button onClick={onClose} className="ml-1 opacity-80 hover:opacity-100 cursor-pointer" aria-label="Dismiss notification">
+          ×
+        </button>
+      </motion.div>
+    </AnimatePresence>
   );
 }

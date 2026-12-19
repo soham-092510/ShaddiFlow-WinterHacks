@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowRight,
   CheckCircle,
@@ -20,6 +20,7 @@ import {
 } from '@phosphor-icons/react';
 import { useAuth } from '@/lib/auth';
 import { Badge, Button, Card, ShaadiLogo } from '@/components/ui/primitives';
+import { AnimatedNumber, SF_EASE, SF_SPRING, StatusPulse } from '@/components/motion/MotionPrimitives';
 import { apiFetch } from '@/lib/api';
 
 const BASE_EASE = [0.22, 1, 0.36, 1] as const;
@@ -241,15 +242,23 @@ export function LandingPage() {
             {/* Proof Metrics Strip */}
             <div className="mt-12 grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-3xl mx-auto">
               {[
-                { val: '400', label: 'Demo guests seeded' },
-                { val: '42', label: 'Tables · 430 seats' },
-                { val: '10', label: 'Step Functions stages' },
-                { val: '0', label: 'Hard rule violations' },
-              ].map((s) => (
-                <div key={s.label} className="rounded-xl border border-[#E5DDD0] bg-white px-4 py-3 text-center">
-                  <p className="font-mono text-2xl font-semibold text-[#0E4D3A] tabular-nums">{s.val}</p>
+                { val: 400, label: 'Demo guests seeded' },
+                { val: 42, label: 'Tables · 430 seats' },
+                { val: 10, label: 'Step Functions stages' },
+                { val: 0, label: 'Hard rule violations' },
+              ].map((s, idx) => (
+                <motion.div
+                  key={s.label}
+                  initial={{ opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.45, delay: 0.22 + idx * 0.06, ease: SF_EASE }}
+                  className="sf-card-lift rounded-xl border border-[#E5DDD0] bg-white px-4 py-3 text-center"
+                >
+                  <p className="font-mono text-2xl font-semibold text-[#0E4D3A] tabular-nums">
+                    <AnimatedNumber value={s.val} />
+                  </p>
                   <p className="caption-5 text-[#7A7269] mt-0.5">{s.label}</p>
-                </div>
+                </motion.div>
               ))}
             </div>
           </motion.div>
@@ -288,9 +297,11 @@ export function LandingPage() {
 
             <div className="grid md:grid-cols-3 gap-4">
               {previewTables.map((tbl) => (
-                <div
+                <motion.div
                   key={tbl.id}
-                  className={`rounded-xl border p-4 bg-white transition-all duration-300 ${
+                  layout
+                  transition={{ duration: 0.35, ease: SF_EASE }}
+                  className={`rounded-xl border p-4 bg-white transition-colors duration-300 ${
                     tbl.warning
                       ? 'border-[#D99DA3] bg-[#FDF6F7]'
                       : tbl.highlight
@@ -300,44 +311,67 @@ export function LandingPage() {
                 >
                   <div className="flex items-start justify-between gap-2 mb-3">
                     <div>
-                      <p className="text-sm font-semibold text-[#1C1917]">{tbl.label}</p>
+                      <p className="text-sm font-semibold text-[#1C1917] flex items-center gap-1.5">
+                        {tbl.highlight && <StatusPulse tone="gold" />}
+                        {tbl.warning && <StatusPulse tone="rose" />}
+                        {tbl.label}
+                      </p>
                       <p className="caption-5 text-[#7A7269]">{tbl.zone}</p>
                     </div>
                     <Badge tone={tbl.warning ? 'rose' : tbl.highlight ? 'gold' : 'emerald'}>
                       <span className="font-mono tabular-nums">{tbl.guests.length}/{tbl.cap}</span>
                     </Badge>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {tbl.guests.map((g) => (
-                      <span
-                        key={g}
-                        className={`rounded-md border px-2 py-1 text-xs font-medium ${
-                          g.includes('Late')
-                            ? 'bg-[#F6EFE0] border-[#E4C991] text-[#7D5B1C]'
-                            : g.includes('⚠')
-                              ? 'bg-[#F8ECEE] border-[#E5B8BC] text-[#9E4750]'
-                              : g.includes('WC')
-                                ? 'bg-[#E7F2F3] border-[#BBD9DC] text-[#1A5D66]'
-                                : 'bg-[#FAF7F2] border-[#E5DDD0] text-[#4F4942]'
-                        }`}
-                      >
-                        {g}
-                      </span>
-                    ))}
+                  <div className="flex flex-wrap gap-1.5 min-h-[76px] content-start">
+                    <AnimatePresence mode="popLayout">
+                      {tbl.guests.map((g) => (
+                        <motion.span
+                          key={g}
+                          layout
+                          initial={{ opacity: 0, scale: 0.88 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={{ opacity: 0, scale: 0.86 }}
+                          transition={SF_SPRING}
+                          className={`rounded-md border px-2 py-1 text-xs font-medium ${
+                            g.includes('Late')
+                              ? 'bg-[#F6EFE0] border-[#E4C991] text-[#7D5B1C]'
+                              : g.includes('⚠')
+                                ? 'bg-[#F8ECEE] border-[#E5B8BC] text-[#9E4750]'
+                                : g.includes('WC')
+                                  ? 'bg-[#E7F2F3] border-[#BBD9DC] text-[#1A5D66]'
+                                  : 'bg-[#FAF7F2] border-[#E5DDD0] text-[#4F4942]'
+                          }`}
+                        >
+                          {g}
+                        </motion.span>
+                      ))}
+                    </AnimatePresence>
                   </div>
-                  {tbl.warning && (
-                    <p className="mt-3 text-xs text-[#9E4750] flex items-center gap-1.5">
-                      <WarningCircle size={14} weight="fill" />
-                      Soft warning: elderly guests exposed to garden door draught.
-                    </p>
-                  )}
-                  {tbl.highlight && (
-                    <p className="mt-3 text-xs text-[#8A6724] flex items-center gap-1.5">
-                      <CheckCircle size={14} weight="fill" />
-                      Late RSVP family seated together near hearth & wheelchair route.
-                    </p>
-                  )}
-                </div>
+                  <AnimatePresence>
+                    {tbl.warning && (
+                      <motion.p
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0 }}
+                        className="mt-3 text-xs text-[#9E4750] flex items-center gap-1.5"
+                      >
+                        <WarningCircle size={14} weight="fill" />
+                        Soft warning: elderly guests exposed to garden door draught.
+                      </motion.p>
+                    )}
+                    {tbl.highlight && (
+                      <motion.p
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0 }}
+                        className="mt-3 text-xs text-[#8A6724] flex items-center gap-1.5"
+                      >
+                        <CheckCircle size={14} weight="fill" />
+                        Late RSVP family seated together near hearth & wheelchair route.
+                      </motion.p>
+                    )}
+                  </AnimatePresence>
+                </motion.div>
               ))}
             </div>
           </Card>
@@ -459,15 +493,24 @@ export function LandingPage() {
                   <button
                     key={n.key}
                     onClick={() => setActiveAwsNode(n.key)}
-                    className={`rounded-2xl border p-4 text-left cursor-pointer transition-all ${
+                    className={`relative rounded-2xl border p-4 text-left cursor-pointer transition-colors ${
                       active
-                        ? 'border-[#0E4D3A] bg-[#E8F1ED] shadow-xs'
+                        ? 'border-[#0E4D3A] shadow-xs'
                         : 'border-[#E5DDD0] bg-[#FAF7F2] hover:border-[#C5DDD3]'
                     }`}
                   >
-                    <Icon size={22} weight="duotone" className={active ? 'text-[#0E4D3A]' : 'text-[#4F4942]'} />
-                    <p className="mt-3 text-sm font-semibold text-[#1C1917]">{n.title}</p>
-                    <p className="caption-5 text-[#7A7269]">{n.sub}</p>
+                    {active && (
+                      <motion.span
+                        layoutId="aws-active-tab"
+                        transition={SF_SPRING}
+                        className="absolute inset-0 rounded-2xl bg-[#E8F1ED] -z-0"
+                      />
+                    )}
+                    <div className="relative z-10">
+                      <Icon size={22} weight="duotone" className={active ? 'text-[#0E4D3A]' : 'text-[#4F4942]'} />
+                      <p className="mt-3 text-sm font-semibold text-[#1C1917]">{n.title}</p>
+                      <p className="caption-5 text-[#7A7269]">{n.sub}</p>
+                    </div>
                   </button>
                 );
               })}
@@ -516,11 +559,21 @@ export function LandingPage() {
                       className={`text-[#7A7269] shrink-0 transition-transform duration-300 ${open ? 'rotate-180' : ''}`}
                     />
                   </button>
-                  {open && (
-                    <div className="px-5 pb-4 text-sm text-[#4F4942] leading-6 border-t border-[#EFE8DC] pt-3">
-                      {f.a}
-                    </div>
-                  )}
+                  <AnimatePresence initial={false}>
+                    {open && (
+                      <motion.div
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.25, ease: SF_EASE }}
+                        className="overflow-hidden"
+                      >
+                        <div className="px-5 pb-4 text-sm text-[#4F4942] leading-6 border-t border-[#EFE8DC] pt-3">
+                          {f.a}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </Card>
               );
             })}

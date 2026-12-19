@@ -1,5 +1,6 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Link } from 'react-router-dom';
+import { MotionConfig } from 'framer-motion';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { AppShell } from '@/components/layout/AppShell';
 import { Button, Card, ShaadiLogo } from '@/components/ui/primitives';
@@ -55,8 +56,9 @@ function NotFoundPage() {
 
 export function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
+    <MotionConfig reducedMotion="user">
+      <AuthProvider>
+        <BrowserRouter>
         <Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
@@ -95,8 +97,9 @@ export function App() {
 
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
-      </BrowserRouter>
-    </AuthProvider>
+        </BrowserRouter>
+      </AuthProvider>
+    </MotionConfig>
   );
 }
 export default App;

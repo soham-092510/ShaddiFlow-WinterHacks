@@ -102,3 +102,36 @@
   .no-print { display: none !important; }
   body { background: #ffffff !important; }
 }
+
+/* Purposeful data-driven SVG motion for Smart Seating diff traces & late arrivals */
+@keyframes sf-trace-dash {
+  to { stroke-dashoffset: -24; }
+}
+@keyframes sf-arrival-pulse {
+  0%, 100% { stroke-opacity: 0.75; transform: scale(1); }
+  50% { stroke-opacity: 0.2; transform: scale(1.04); }
+}
+.sf-trace-line {
+  stroke-dasharray: 6 6;
+  animation: sf-trace-dash 1.2s linear infinite;
+}
+.sf-arrival-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sf-arrival-pulse 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.sf-card-lift {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease;
+}
+.sf-card-lift:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(28, 25, 23, 0.06);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sf-trace-line, .sf-arrival-ring {
+    animation: none !important;
+  }
+  .sf-card-lift:hover {
+    transform: none !important;
+  }
+}

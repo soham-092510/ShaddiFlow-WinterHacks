@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
   Plus,
   FloppyDisk,
@@ -19,6 +20,7 @@ import type { VenueElement } from '@shared/types';
 import { apiFetch } from '@/lib/api';
 import { DEMO_WEDDING_ID } from '@/lib/utils';
 import { Badge, Button, Card, Skeleton, Toast } from '@/components/ui/primitives';
+import { SF_EASE } from '@/components/motion/MotionPrimitives';
 
 export function VenueDesignerPage() {
   const [elements, setElements] = useState<VenueElement[]>([]);
@@ -381,10 +383,13 @@ export function VenueDesignerPage() {
         {/* Properties Inspector */}
         <Card className="p-5 h-fit space-y-4">
           <h2 className="title-3 font-semibold text-[#1C1917]">Element Inspector</h2>
+          <AnimatePresence mode="wait">
           {!selected ? (
-            <p className="text-sm text-[#7A7269]">Select any table on the canvas to adjust capacity, rotation, accessibility, or environmental zone flags.</p>
+            <motion.p key="empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }} className="text-sm text-[#7A7269]">
+              Select any table on the canvas to adjust capacity, rotation, accessibility, or environmental zone flags.
+            </motion.p>
           ) : (
-            <div className="space-y-3 text-sm">
+            <motion.div key={selected.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.2, ease: SF_EASE }} className="space-y-3 text-sm">
               <div>
                 <label className="block caption-5 text-[#7A7269] mb-1">Table name</label>
                 <input
@@ -444,8 +449,9 @@ export function VenueDesignerPage() {
                   <Trash size={14} />
                 </Button>
               </div>
-            </div>
+            </motion.div>
           )}
+          </AnimatePresence>
         </Card>
       </div>
 

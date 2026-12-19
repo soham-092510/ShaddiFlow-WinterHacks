@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
   Sparkle,
   Lightning,
@@ -26,6 +27,7 @@ import type {
 import { apiFetch, ApiError } from '@/lib/api';
 import { DEMO_LUNCH_EVENT_ID, DEMO_WEDDING_ID, formatDateTime, labelizeDietary } from '@/lib/utils';
 import { Badge, Button, Card, Skeleton, Toast } from '@/components/ui/primitives';
+import { AnimatedNumber, SF_EASE, StatusPulse } from '@/components/motion/MotionPrimitives';
 
 interface PlanVersionView {
   id: string;
@@ -229,18 +231,21 @@ export function SmartSeatingPage() {
             <Badge tone="emerald">{latestRun.steps.length} states succeeded</Badge>
           </div>
           <div className="flex gap-1.5 overflow-x-auto pb-1">
-            {latestRun.steps.map((s) => (
-              <div
-                key={s.stateName}
+            {latestRun.steps.map((s, idx) => (
+              <motion.div
+                key={`${latestRun.id}-${s.stateName}`}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.28, delay: idx * 0.035, ease: SF_EASE }}
                 title={s.summary}
-                className="shrink-0 rounded-lg border border-[#C5DDD3] bg-white px-2.5 py-1.5 text-[11px]"
+                className="shrink-0 rounded-lg border border-[#C5DDD3] bg-white px-2.5 py-1.5 text-[11px] hover:border-[#0E4D3A] transition-colors"
               >
                 <div className="flex items-center gap-1 font-semibold text-[#0E4D3A]">
                   <CheckCircle size={12} weight="fill" />
                   <span>{s.stateName}</span>
                 </div>
                 <p className="font-mono text-[10px] text-[#7A7269] mt-0.5">{s.durationMs}ms · {s.lambdaName.replace('.handler', '')}</p>
-              </div>
+              </motion.div>
             ))}
           </div>
         </Card>
@@ -286,16 +291,18 @@ export function SmartSeatingPage() {
       {activeVersion && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
           {[
-            { label: 'Seated', val: `${activeVersion.summary.assignedSeats}/${activeVersion.summary.totalConfirmed}`, tone: 'text-[#0E4D3A]' },
-            { label: 'Satisfaction', val: `${activeVersion.summary.satisfactionPct}%`, tone: 'text-[#0E4D3A]' },
-            { label: 'Hard Violations', val: `${activeVersion.summary.hardViolationsCount}`, tone: activeVersion.summary.hardViolationsCount === 0 ? 'text-[#0E4D3A]' : 'text-[#9E4750]' },
-            { label: 'Wheelchair OK', val: `${activeVersion.summary.wheelchairAccessiblePct}%`, tone: 'text-[#1A5D66]' },
-            { label: 'Draught Shield', val: `${activeVersion.summary.eldersProtectedFromDraughtPct}%`, tone: 'text-[#8A6724]' },
-            { label: 'Keep-Apart OK', val: `${activeVersion.summary.keepApartHonored}/${activeVersion.summary.totalKeepApart}`, tone: 'text-[#0E4D3A]' },
+            { label: 'Seated', num: activeVersion.summary.assignedSeats, suffix: `/${activeVersion.summary.totalConfirmed}`, decimals: 0, tone: 'text-[#0E4D3A]' },
+            { label: 'Satisfaction', num: activeVersion.summary.satisfactionPct, suffix: '%', decimals: 1, tone: 'text-[#0E4D3A]' },
+            { label: 'Hard Violations', num: activeVersion.summary.hardViolationsCount, suffix: '', decimals: 0, tone: activeVersion.summary.hardViolationsCount === 0 ? 'text-[#0E4D3A]' : 'text-[#9E4750]' },
+            { label: 'Wheelchair OK', num: activeVersion.summary.wheelchairAccessiblePct, suffix: '%', decimals: 0, tone: 'text-[#1A5D66]' },
+            { label: 'Draught Shield', num: activeVersion.summary.eldersProtectedFromDraughtPct, suffix: '%', decimals: 0, tone: 'text-[#8A6724]' },
+            { label: 'Keep-Apart OK', num: activeVersion.summary.keepApartHonored, suffix: `/${activeVersion.summary.totalKeepApart}`, decimals: 0, tone: 'text-[#0E4D3A]' },
           ].map((m) => (
-            <Card key={m.label} className="p-3.5 text-center">
+            <Card key={m.label} className="p-3.5 text-center sf-card-lift">
               <p className="caption-5 text-[#7A7269]">{m.label}</p>
-              <p className={`font-mono text-xl font-semibold tabular-nums mt-0.5 ${m.tone}`}>{m.val}</p>
+              <p className={`font-mono text-xl font-semibold tabular-nums mt-0.5 ${m.tone}`}>
+                <AnimatedNumber value={m.num} decimals={m.decimals} suffix={m.suffix} />
+              </p>
             </Card>
           ))}
         </div>
@@ -352,6 +359,33 @@ export function SmartSeatingPage() {
                 </g>
               ))}
 
+            {/* Data-driven SVG seat-transfer traces (only from real optimizer diff!) */}
+            {activeVersion?.diff
+              .filter((d) => d.kind === 'table_changed' && d.fromTableName && d.toTableName)
+              .slice(0, 14)
+              .map((d, i) => {
+                const fromT = tables.find((t) => t.name === d.fromTableName);
+                const toT = tables.find((t) => t.name === d.toTableName);
+                if (!fromT || !toT) return null;
+                const x1 = fromT.x + fromT.width / 2;
+                const y1 = fromT.y + fromT.height / 2;
+                const x2 = toT.x + toT.width / 2;
+                const y2 = toT.y + toT.height / 2;
+                const mx = (x1 + x2) / 2;
+                const my = (y1 + y2) / 2 - 28;
+                return (
+                  <path
+                    key={`trace-${d.guestId}-${i}`}
+                    d={`M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`}
+                    fill="none"
+                    stroke="#0E4D3A"
+                    strokeOpacity={0.55}
+                    strokeWidth={2}
+                    className="sf-trace-line pointer-events-none"
+                  />
+                );
+              })}
+
             {tables.map((t) => {
               const assigns = data.seatAssignments.filter((a) => a.tableId === t.id);
               const hasLate = assigns.some((a) => guestMap.get(a.guestId)?.rsvpStatus === 'late_confirmed');
@@ -381,6 +415,13 @@ export function SmartSeatingPage() {
                   }}
                   style={{ cursor: 'pointer' }}
                 >
+                  {hasLate && (
+                    t.shape === 'round' ? (
+                      <ellipse cx={t.width / 2} cy={t.height / 2} rx={t.width / 2 + 8} ry={t.height / 2 + 8} fill="none" stroke="#B0893E" strokeWidth={2.5} className="sf-arrival-ring pointer-events-none" />
+                    ) : (
+                      <rect x={-7} y={-7} width={t.width + 14} height={t.height + 14} rx={15} fill="none" stroke="#B0893E" strokeWidth={2.5} className="sf-arrival-ring pointer-events-none" />
+                    )
+                  )}
                   {t.shape === 'round' ? (
                     <ellipse cx={t.width / 2} cy={t.height / 2} rx={t.width / 2} ry={t.height / 2} fill={fill} stroke={stroke} strokeWidth={isSel || hasLate ? 3 : 2} />
                   ) : (
@@ -427,42 +468,54 @@ export function SmartSeatingPage() {
               <p className="caption-5 text-[#7A7269] mb-2">Drag any guest onto another table on the floor plan to test live hard-constraint validation:</p>
 
               <div className="flex-1 overflow-y-auto space-y-2 pr-1">
-                {selectedTableAssignments.map((a) => {
-                  const g = guestMap.get(a.guestId);
-                  if (!g) return null;
-                  return (
-                    <div
-                      key={a.guestId}
-                      draggable={!a.isLocked}
-                      onDragStart={() => setDraggingGuestId(a.guestId)}
-                      className={`rounded-lg border p-2.5 text-xs transition-colors ${
-                        g.rsvpStatus === 'late_confirmed'
-                          ? 'border-[#DFC080] bg-[#FFFCF5]'
-                          : 'border-[#E5DDD0] bg-[#FAF7F2]'
-                      } ${!a.isLocked ? 'cursor-grab active:cursor-grabbing' : ''}`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-[#1C1917]">
-                          {g.fullName}
-                          {g.rsvpStatus === 'late_confirmed' && <span className="ml-1.5 text-[10px] text-[#8A6724] font-semibold">LATE</span>}
-                        </span>
-                        <button
-                          onClick={() => toggleLock(a.guestId, a.isLocked)}
-                          className="p-1 rounded hover:bg-[#EAE2D4] cursor-pointer"
-                          title={a.isLocked ? 'Unlock seat' : 'Lock seat'}
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={selectedTable.id}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.2, ease: SF_EASE }}
+                    className="space-y-2"
+                  >
+                    {selectedTableAssignments.map((a) => {
+                      const g = guestMap.get(a.guestId);
+                      if (!g) return null;
+                      return (
+                        <div
+                          key={a.guestId}
+                          draggable={!a.isLocked}
+                          onDragStart={() => setDraggingGuestId(a.guestId)}
+                          className={`rounded-lg border p-2.5 text-xs transition-all duration-150 hover:border-[#C5DDD3] ${
+                            g.rsvpStatus === 'late_confirmed'
+                              ? 'border-[#DFC080] bg-[#FFFCF5]'
+                              : 'border-[#E5DDD0] bg-[#FAF7F2]'
+                          } ${!a.isLocked ? 'cursor-grab active:cursor-grabbing active:scale-[0.99]' : ''}`}
                         >
-                          {a.isLocked ? <Lock size={13} className="text-[#B0893E]" weight="fill" /> : <LockOpen size={13} className="text-[#7A7269]" />}
-                        </button>
-                      </div>
-                      <p className="text-[11px] text-[#7A7269] mt-0.5">
-                        {labelizeDietary(g.dietary)}{g.needsWheelchair ? ' · Wheelchair' : ''}{g.ageGroup === 'senior' ? ` · ${g.age}y` : ''}
-                      </p>
-                      {a.reasons[0] && (
-                        <p className="text-[10px] text-[#0E4D3A] mt-1">{a.reasons[0]}</p>
-                      )}
-                    </div>
-                  );
-                })}
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-[#1C1917] inline-flex items-center gap-1.5">
+                              {g.rsvpStatus === 'late_confirmed' && <StatusPulse tone="gold" />}
+                              {g.fullName}
+                              {g.rsvpStatus === 'late_confirmed' && <span className="text-[10px] text-[#8A6724] font-semibold">LATE</span>}
+                            </span>
+                            <button
+                              onClick={() => toggleLock(a.guestId, a.isLocked)}
+                              className="p-1 rounded hover:bg-[#EAE2D4] cursor-pointer"
+                              title={a.isLocked ? 'Unlock seat' : 'Lock seat'}
+                            >
+                              {a.isLocked ? <Lock size={13} className="text-[#B0893E]" weight="fill" /> : <LockOpen size={13} className="text-[#7A7269]" />}
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-[#7A7269] mt-0.5">
+                            {labelizeDietary(g.dietary)}{g.needsWheelchair ? ' · Wheelchair' : ''}{g.ageGroup === 'senior' ? ` · ${g.age}y` : ''}
+                          </p>
+                          {a.reasons[0] && (
+                            <p className="text-[10px] text-[#0E4D3A] mt-1">{a.reasons[0]}</p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </motion.div>
+                </AnimatePresence>
               </div>
             </>
           ) : (

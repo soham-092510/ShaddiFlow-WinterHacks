@@ -12,6 +12,7 @@ import {
 import { apiFetch } from '@/lib/api';
 import { DEMO_WEDDING_ID, formatShortDate } from '@/lib/utils';
 import { Badge, Button, Card, Skeleton, Toast } from '@/components/ui/primitives';
+import { MotionModal } from '@/components/motion/MotionPrimitives';
 
 interface InvitationRow {
   id: string;
@@ -174,19 +175,19 @@ export function InvitationsPage() {
         </div>
       )}
 
-      {qrModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1C1917]/40 p-4">
-          <Card className="w-full max-w-sm p-6 text-center relative">
-            <button onClick={() => setQrModal(null)} className="absolute top-4 right-4 p-1 rounded-lg hover:bg-[#F2ECE1]" aria-label="Close">
+      <MotionModal open={Boolean(qrModal)} onClose={() => setQrModal(null)} className="max-w-sm p-6 text-center relative">
+        {qrModal && (
+          <>
+            <button onClick={() => setQrModal(null)} className="absolute top-4 right-4 p-1 rounded-lg hover:bg-[#F2ECE1] cursor-pointer" aria-label="Close">
               <X size={18} />
             </button>
             <p className="caption-3 text-[#B0893E]">Personal Invitation QR</p>
             <h3 className="heading-6 text-[#1C1917] mt-1">{qrModal.name}</h3>
             <img src={qrModal.dataUrl} alt={`QR code for ${qrModal.name}`} className="mx-auto my-4 rounded-xl border border-[#E5DDD0]" />
             <p className="text-[11px] font-mono break-all text-[#7A7269] bg-[#FAF7F2] rounded-lg p-2">{qrModal.url}</p>
-          </Card>
-        </div>
-      )}
+          </>
+        )}
+      </MotionModal>
 
       {toast && <Toast message={toast.message} tone={toast.tone} onClose={() => setToast(null)} />}
     </div>

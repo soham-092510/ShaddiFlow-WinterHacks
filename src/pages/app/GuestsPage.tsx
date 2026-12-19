@@ -13,6 +13,7 @@ import {
 import { apiFetch, downloadCsvReport } from '@/lib/api';
 import { DEMO_WEDDING_ID, labelizeDietary, labelizeSide } from '@/lib/utils';
 import { Badge, Button, Card, EmptyState, Skeleton, Toast } from '@/components/ui/primitives';
+import { MotionModal } from '@/components/motion/MotionPrimitives';
 
 interface GuestRow {
   id: string;
@@ -293,9 +294,7 @@ export function GuestsPage() {
       </Card>
 
       {/* Add Guest Modal */}
-      {showAdd && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1C1917]/40 p-4">
-          <Card className="w-full max-w-md p-6">
+      <MotionModal open={showAdd} onClose={() => setShowAdd(false)} className="p-6">
             <h2 className="heading-6 text-[#1C1917] mb-4">Add new guest</h2>
             <form onSubmit={handleAddGuest} className="space-y-3">
               <div className="grid grid-cols-2 gap-2">
@@ -345,14 +344,10 @@ export function GuestsPage() {
                 <Button type="submit">Save Guest</Button>
               </div>
             </form>
-          </Card>
-        </div>
-      )}
+      </MotionModal>
 
       {/* CSV Import Modal */}
-      {showCsv && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1C1917]/40 p-4">
-          <Card className="w-full max-w-lg p-6 space-y-4">
+      <MotionModal open={showCsv} onClose={() => setShowCsv(false)} className="max-w-lg p-6 space-y-4">
             <h2 className="heading-6 text-[#1C1917]">Bulk import guests via CSV</h2>
             <p className="caption-5 text-[#7A7269]">
               Columns: <code className="font-mono">firstName,lastName,householdName,side,ageGroup,dietary,needsWheelchair</code>
@@ -367,9 +362,7 @@ export function GuestsPage() {
               <Button variant="outline" onClick={() => setShowCsv(false)}>Cancel</Button>
               <Button onClick={handleCsvImport}>Import Rows</Button>
             </div>
-          </Card>
-        </div>
-      )}
+      </MotionModal>
 
       {toast && <Toast message={toast.message} tone={toast.tone} onClose={() => setToast(null)} />}
     </div>

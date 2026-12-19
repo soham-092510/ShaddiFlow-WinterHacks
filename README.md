@@ -55,6 +55,12 @@ Shows the 10-stage AWS Step Functions ASL execution strip with per-state latency
 
 ![ShaadiFlow Smart Seating Studio](docs/screenshots/smart-seating.png)
 
+### Signature Demo: Late RSVP Minimal-Disruption Proposal (`v2`)
+
+After injecting the four-member Bhatia family (`late_confirmed`, wheelchair-using grandmother requesting warm seating and Slot A lunch), all 10 Step Functions states execute cleanly, seating **384/384** confirmed guests with **0 hard violations**, **100% wheelchair compliance**, and every locked VIP seat preserved (`Locked assignment preserved.`). The approved baseline (`v1`) stays intact until explicit organizer approval.
+
+![ShaadiFlow Late RSVP Proposal v2](docs/screenshots/smart-seating-late-rsvp.png)
+
 ### Interactive Venue Designer
 
 Pointer drag-and-drop SVG floor plan with architectural grid, round / rectangular / banquet / head tables, environmental zones (warm hearth, draught, quiet, wheelchair accessible corridor), collision detection, zoom, undo/redo history, locking, canvas/list toggle, and direct database persistence.
