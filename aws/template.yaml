@@ -59,6 +59,7 @@ Resources:
       GenerateSecret: false
       ExplicitAuthFlows:
         - ALLOW_USER_SRP_AUTH
+        - ALLOW_USER_PASSWORD_AUTH
         - ALLOW_REFRESH_TOKEN_AUTH
 
   OrganizerGroup:
@@ -174,6 +175,12 @@ Resources:
           Properties:
             ApiId: !Ref ShaadiFlowHttpApi
             Path: /api/invitations/{token}/rsvp
+            Method: POST
+        SubmitPublicRsvp:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/public/invitations/{token}/rsvp
             Method: POST
 
   # Public Invitation Lookup Route (token-scoped, no Cognito login required)
@@ -347,6 +354,12 @@ Resources:
             ApiId: !Ref ShaadiFlowHttpApi
             Path: /api/public/aws-status
             Method: GET
+        PublicDemoInvites:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/public/demo-invites
+            Method: GET
         Overview:
           Type: HttpApi
           Properties:
@@ -456,6 +469,86 @@ Resources:
           Properties:
             ApiId: !Ref ShaadiFlowHttpApi
             Path: /api/weddings/{weddingId}/seating/versions/{versionId}/approve
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        DeletePlan:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/seating/versions/{versionId}
+            Method: DELETE
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        LockSeat:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/seating/versions/{versionId}/lock
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        MoveSeat:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/seating/versions/{versionId}/move
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        DispatchInvitation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/invitations/{invId}/dispatch
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ListRsvps:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/rsvps
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ListEvents:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/events
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        UpdateSlot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/slots/{slotId}
+            Method: PATCH
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        CateringView:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/catering
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        DemoLateRsvp:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/demo/late-rsvp
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        DemoReset:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiFlowHttpApi
+            Path: /api/weddings/{weddingId}/demo/reset
             Method: POST
             Auth:
               Authorizer: CognitoJwtAuthorizer

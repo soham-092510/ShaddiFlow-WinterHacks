@@ -1,0 +1,44 @@
+name: ShaadiFlow CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Typecheck, Test, Build & SAM Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck (client + server)
+        run: npm run typecheck
+
+      - name: Run automated test suite
+        run: npm test
+
+      - name: Production build (client + server + 9 Lambda bundles)
+        run: npm run build
+
+      - name: Setup Python & AWS SAM CLI
+        uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+
+      - name: Validate & lint AWS SAM template
+        run: sam validate --lint --template-file aws/template.yaml

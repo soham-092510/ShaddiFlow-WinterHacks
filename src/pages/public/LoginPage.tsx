@@ -5,10 +5,10 @@ import { useAuth } from '@/lib/auth';
 import { Button, Card, ShaadiLogo } from '@/components/ui/primitives';
 
 export function LoginPage() {
-  const { login, enterDemo } = useAuth();
+  const { login, enterDemo, authMode } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState('organizer@shaadiflow.example');
-  const [password, setPassword] = useState('ShaadiDemo!2026');
+  const [email, setEmail] = useState(authMode === 'cognito' ? '' : 'organizer@shaadiflow.example');
+  const [password, setPassword] = useState(authMode === 'cognito' ? '' : 'ShaadiDemo!2026');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -93,20 +93,29 @@ export function LoginPage() {
             </Button>
           </form>
 
-          <div className="mt-6 pt-6 border-t border-[#EFE8DC] space-y-2.5">
-            <p className="caption-3 text-[#7A7269] text-center">One-click Hackathon Demo Access</p>
-            <Button variant="secondary" className="w-full" onClick={() => quickDemo('organizer')} disabled={submitting}>
-              <ShieldCheck size={17} />
-              Organizer Demo (Full Control)
-            </Button>
-            <Button variant="outline" className="w-full" onClick={() => quickDemo('coordinator')} disabled={submitting}>
-              <UsersThree size={17} />
-              Coordinator Demo (Live Check-in)
-            </Button>
-            <p className="caption-5 text-[#7A7269] text-center pt-1">
-              Organizer: <code className="font-mono">organizer@shaadiflow.example</code> / <code className="font-mono">ShaadiDemo!2026</code>
-            </p>
-          </div>
+          {authMode === 'cognito' ? (
+            <div className="mt-6 pt-6 border-t border-[#EFE8DC] text-center">
+              <p className="caption-3 text-[#0E4D3A]">Protected by Amazon Cognito</p>
+              <p className="caption-5 text-[#7A7269] mt-1">
+                One-click demo sessions are disabled in cloud mode. Use your assigned Cognito account.
+              </p>
+            </div>
+          ) : (
+            <div className="mt-6 pt-6 border-t border-[#EFE8DC] space-y-2.5">
+              <p className="caption-3 text-[#7A7269] text-center">One-click Hackathon Demo Access</p>
+              <Button variant="secondary" className="w-full" onClick={() => quickDemo('organizer')} disabled={submitting}>
+                <ShieldCheck size={17} />
+                Organizer Demo (Full Control)
+              </Button>
+              <Button variant="outline" className="w-full" onClick={() => quickDemo('coordinator')} disabled={submitting}>
+                <UsersThree size={17} />
+                Coordinator Demo (Live Check-in)
+              </Button>
+              <p className="caption-5 text-[#7A7269] text-center pt-1">
+                Organizer: <code className="font-mono">organizer@shaadiflow.example</code> / <code className="font-mono">ShaadiDemo!2026</code>
+              </p>
+            </div>
+          )}
         </Card>
       </div>
     </div>

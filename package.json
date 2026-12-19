@@ -9,6 +9,7 @@
     "dev:client": "vite",
     "dev:server": "tsx watch server/index.ts",
     "build": "vite build && tsc -p tsconfig.server.json && npm run build:lambdas",
+    "build:client": "vite build",
     "build:lambdas": "node scripts/build-lambdas.mjs",
     "start": "node dist-server/server/index.js",
     "seed": "tsx server/db/seed-cli.ts",

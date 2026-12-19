@@ -4,29 +4,22 @@ Status: **LOCAL_VALIDATED / NOT_YET_DEPLOYED**. No AWS resources have been provi
 
 ## Architecture Summary
 
-- **Frontend Hosting**: AWS Amplify Hosting (`amplify.yml`) builds `dist/` and reads `VITE_API_BASE_URL` (falls back to `/api` locally).
+- **Frontend Hosting**: AWS Amplify Hosting (`amplify.yml`) runs `npm run build:client` (`vite build`), serves `dist/`, and configures `VITE_API_BASE_URL`, `VITE_COGNITO_REGION`, `VITE_COGNITO_USER_POOL_ID`, and `VITE_COGNITO_CLIENT_ID` (leaving them blank locally keeps Vite proxy + Express SQLite mode).
+- **CI/CD**:
+  - `.github/workflows/ci.yml` runs on every push and PR to `main`: `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, and `sam validate --lint`.
+  - `.github/workflows/deploy-backend.yml` is a manual OIDC-authenticated (`workflow_dispatch`, requiring `DEPLOY` confirmation and `AWS_DEPLOY_ROLE_ARN` secret — zero long-lived admin keys) SAM deploy pipeline.
 - **API Layer**: Amazon API Gateway HTTP API (`ShaadiFlowHttpApi`) with explicit CORS (`AppBaseUrl`, `http://localhost:5173`, `http://localhost:3001`) and `CognitoJwtAuthorizer` enforcing JWT authentication on all protected organizer/coordinator routes.
-- **Authentication & RBAC**: Amazon Cognito User Pool (`ShaadiFlowUserPool`), SPA client (`ALLOW_USER_SRP_AUTH`, `ALLOW_REFRESH_TOKEN_AUTH`), plus `organizer` and `coordinator` User Pool Groups (`OrganizerGroup`, `CoordinatorGroup`). `organizerApi.ts` also enforces defense-in-depth claims checks returning `401` (missing claims) and `403` (insufficient role).
+- **Authentication & RBAC**: Amazon Cognito User Pool (`ShaadiFlowUserPool`), SPA client (`ALLOW_USER_SRP_AUTH`, `ALLOW_USER_PASSWORD_AUTH`, `ALLOW_REFRESH_TOKEN_AUTH`), plus `organizer` and `coordinator` User Pool Groups (`OrganizerGroup`, `CoordinatorGroup`). The frontend (`src/lib/cognito.ts` + `src/lib/auth.tsx`) automatically switches to direct Cognito HTTPS login when `VITE_COGNITO_CLIENT_ID` is set, disables one-click demo bypass in cloud mode, and sends the ID token in `Authorization: Bearer <token>`. `organizerApi.ts` also enforces defense-in-depth claims checks returning `401` and `403`.
 - **Compute**: **9** self-contained ESM AWS Lambda bundles (`dist-lambdas/<name>/index.mjs`, built with `esbuild`, Node.js 22 runtime, `x86_64`, X-Ray active tracing, structured JSON error logging via `withLambdaErrorHandling`):
-  - `RsvpProcessorFunction` (`45.1 KB`) — `POST /api/invitations/{token}/rsvp` (public, token-scoped)
-  - `InvitationValidatorFunction` (`43.2 KB`) — `GET /api/public/invitations/{token}` (public, token-scoped)
-  - `GuestImporterFunction` (`43.9 KB`) — `POST /api/weddings/{weddingId}/guests/import-csv` (Cognito JWT)
-  - `SlotAllocatorFunction` (`48.3 KB`) — `POST /api/weddings/{weddingId}/slots/allocate` (Cognito JWT, read-only DynamoDB)
-  - `SeatingOptimizerFunction` (`65.1 KB`, `1024 MB`, `60s`) — `POST /api/weddings/{weddingId}/optimize/{eventId}` (Cognito JWT)
-  - `ConstraintValidatorFunction` (`45.9 KB`) — `POST /api/weddings/{weddingId}/constraints/validate` (Cognito JWT, read-only DynamoDB)
-  - `ReportGeneratorFunction` (`44.2 KB`) — `GET /api/weddings/{weddingId}/reports/{type}/csv` (Cognito JWT, DynamoDB + S3)
-  - `NotificationDispatcherFunction` (`2.6 KB`) — `POST /api/notifications/dispatch` (Cognito JWT, EventBridge + conditional scoped SES)
-  - `OrganizerApiFunction` (`53.5 KB`) — cloud-parity Organizer & Coordinator API (Cognito JWT on all protected routes; public `GET /api/health` and `GET /api/public/aws-status`):
-    - `GET /api/weddings/{weddingId}/overview`
-    - `GET / POST /api/weddings/{weddingId}/guests`
-    - `PATCH / DELETE /api/weddings/{weddingId}/guests/{guestId}` (coordinator permitted only for `checkInStatus`)
-    - `GET / PUT /api/weddings/{weddingId}/venue`
-    - `GET /api/weddings/{weddingId}/invitations`
-    - `POST /api/weddings/{weddingId}/invitations/{invId}/regenerate` and `/revoke`
-    - `GET /api/weddings/{weddingId}/coordinator`
-    - `GET /api/weddings/{weddingId}/settings` (organizer only)
-    - `GET /api/weddings/{weddingId}/seating/{eventId}`
-    - `POST /api/weddings/{weddingId}/seating/versions/{versionId}/approve` (organizer only)
+  - `RsvpProcessorFunction` — `POST /api/invitations/{token}/rsvp` and `POST /api/public/invitations/{token}/rsvp` (public, token-scoped)
+  - `InvitationValidatorFunction` — `GET /api/public/invitations/{token}` (public, token-scoped)
+  - `GuestImporterFunction` — `POST /api/weddings/{weddingId}/guests/import-csv` (Cognito JWT)
+  - `SlotAllocatorFunction` — `POST /api/weddings/{weddingId}/slots/allocate` (Cognito JWT, read-only DynamoDB)
+  - `SeatingOptimizerFunction` (`1024 MB`, `60s`) — `POST /api/weddings/{weddingId}/optimize/{eventId}` (Cognito JWT)
+  - `ConstraintValidatorFunction` — `POST /api/weddings/{weddingId}/constraints/validate` (Cognito JWT, read-only DynamoDB)
+  - `ReportGeneratorFunction` — `GET /api/weddings/{weddingId}/reports/{type}/csv` (Cognito JWT, DynamoDB + S3)
+  - `NotificationDispatcherFunction` — `POST /api/notifications/dispatch` (Cognito JWT, EventBridge + conditional scoped SES)
+  - `OrganizerApiFunction` — **full cloud-parity Organizer & Coordinator API** covering every frontend route (`overview`, `guests` CRUD + check-in RBAC, `venue`, `invitations` list/regenerate/revoke/dispatch, `rsvps`, `events`, `slots` PATCH, `catering`, `coordinator`, `settings`, `seating`, `approve`, `DELETE` version archive, `lock`, `move`, `demo/late-rsvp`, `demo/reset`, plus public `health`, `aws-status`, and token-redacted `demo-invites`).
 - **Orchestration**: AWS Step Functions (`OptimizationStateMachine`, `aws/state-machine/shaadiflow-optimizer.asl.json` — 13 reachable states, 10 substitutions, `Retry` and `Catch`). Every `Task` state defines `ResultPath` to preserve `$.weddingId` / `$.eventId`; JSON-body Lambda responses are decoded with `States.StringToJson($.body)` via `ResultSelector`; `EvaluateFeasibility` reads `$.constraintCheck.parsed.hardInfeasible`; `ValidatePreferences` routes to `SlotAllocatorFunction` (not `InvitationValidatorFunction`).
 - **Persistence**: Amazon DynamoDB single-table (`ShaadiFlowTable`, `PAY_PER_REQUEST`, `PK`/`SK` + `GSI1`, SSE enabled, PITR enabled) via `server/storage/dynamodbAdapter.ts`. Local dev retains SQLite (`node:sqlite`) automatically via `server/storage/storeFactory.ts`.
 - **Observability**: **9** explicit `AWS::Logs::LogGroup` resources, each configured with `RetentionInDays: 14` to prevent unbounded CloudWatch storage costs.
@@ -69,12 +62,16 @@ For typical judging traffic (< 5,000 requests/month), comfortably within AWS Fre
 - IAM deployment permissions for CloudFormation, S3 (SAM artifact bucket + exports bucket), IAM role creation, Lambda, API Gateway v2, Step Functions, DynamoDB, Cognito, EventBridge, CloudWatch Logs, and Amplify.
 - Verified email address in Amazon SES only if setting `SesFromEmail`.
 
-## Remaining Honest Gaps Before Public Production Launch
+## Remaining Honest Notes Before Live Production
 
-1. **Frontend Cognito login wiring**: `src/lib/auth.tsx` currently posts to `/auth/login` and `/auth/demo-session` (handled by the local Express server). Before authenticating purely against `ShaadiFlowHttpApi` + `CognitoJwtAuthorizer`, wire `src/lib/auth.tsx` to Cognito SRP (`ALLOW_USER_SRP_AUTH`) and pass the resulting Cognito ID/Access token in `Authorization: Bearer <token>`.
-2. **Additional Express-only endpoints**: `OrganizerApiFunction` covers core CRUD, overview, venue layout `GET`/`PUT`, invitations list/regenerate/revoke, coordinator check-in, settings, seating view, and plan approval. The following endpoints currently remain in `server/routes/api.ts`: `POST /demo/late-rsvp`, `POST /demo/reset`, `PATCH /slots/:slotId`, `events`, `rsvps`, `catering`, manual seat `move`/`lock`, `constraints` create/delete, and `GET /api/public/demo-invites`.
-3. **Step Functions draft save step**: `SaveDraftVersion` re-invokes `SeatingOptimizerFunction` with `persistDraft: true` (deterministic extra run) rather than persisting the prior `OptimizeSeating` payload directly.
-4. **Live AWS execution untested**: All validation so far is local (`sam validate --lint`, `sam build`, `InMemoryDynamoClient`, and dynamic bundle cold-start imports). End-to-end execution against real AWS endpoints can only be verified after deployment.
+1. **Step Functions draft save step**: `SaveDraftVersion` re-invokes `SeatingOptimizerFunction` with `persistDraft: true` (deterministic extra run) rather than persisting the prior `OptimizeSeating` payload directly.
+2. **Live AWS execution untested**: All validation so far is local (`sam validate --lint`, `sam build`, `InMemoryDynamoClient`, and dynamic bundle cold-start imports). End-to-end execution against real AWS endpoints and Cognito can only be verified after deployment.
+3. **Amplify SPA Rewrite Rule (Required in Console)**: In Amplify Hosting -> **Rewrites and redirects**, add:
+   - Source: `/<*>`
+   - Target: `/index.html`
+   - Type: `200 (Rewrite)`
+   Without this rule, refreshing deep links such as `/app/seating` or `/invite/<token>` returns `404`.
+4. **Password Policy**: Create Cognito users with permanent passwords matching the policy (`10+` chars, upper, lower, number, symbol) using `aws cognito-idp admin-set-user-password --permanent`.
 
 ## Exact Deployment Commands (Run ONLY After Authorization)
 

@@ -256,7 +256,7 @@ All checks executed locally against the seeded **400-guest Sharma & Kapoor Winte
 | Check | Command / Target | Result |
 |---|---|---|
 | TypeScript typecheck | `npm run typecheck` | Passed (0 errors client and server) |
-| Automated test suite | `npm test` | Passed (17/17 tests: optimizer, SQLite, security, DynamoDB adapter, idempotent 400-guest seed, Cognito RBAC `401`/`403`, CRUD, Step Functions ASL contract, SAM template audit, `VITE_API_BASE_URL`, and Lambda cold-start bundles) |
+| Automated test suite | `npm test` | Passed (19/19 tests: optimizer, SQLite, security, DynamoDB adapter, idempotent 400-guest seed, Cognito RBAC `401`/`403`, full cloud-parity routes, Step Functions ASL contract, SAM template audit, `VITE_API_BASE_URL`, Cognito JWT helper, CI/CD & Amplify config, and Lambda cold-start bundles) |
 | Production build | `npm run build` | Passed (`dist/`, `dist-server/`, and 9 self-contained `dist-lambdas/*/index.mjs` bundles via `esbuild`) |
 | Baseline optimizer (`v1`) | Royal Winter Lunch (`380` confirmed) | `380/380` seated, `0` hard violations, `99.6%` satisfaction, `100%` wheelchair, `100%` draught shield, `12/12` keep-apart |
 | Late RSVP pipeline (`v2`) | `POST /demo/late-rsvp` (Bhatia Family `+4`) | `succeeded`, `10` states executed, `384/384` seated, `0` hard violations, `100%` wheelchair, locked VIP seats unmoved, `v1` left approved |

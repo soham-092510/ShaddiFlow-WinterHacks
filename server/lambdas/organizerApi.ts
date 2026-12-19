@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
-import type { VenueElement } from '../../shared/types.js';
+import type { Guest, VenueElement } from '../../shared/types.js';
 import { runSeatingOptimization, validateSeatingPlan } from '../../shared/optimizer/seatingOptimizer.js';
 import { optimizeEventSlots } from '../../shared/optimizer/slotOptimizer.js';
 import { generateInviteToken } from '../services/auth.js';
-import { getAwsRuntimeStatus } from '../services/awsAdapters.js';
+import { dispatchNotification, getAwsRuntimeStatus } from '../services/awsAdapters.js';
+import { seedStoreFromDemo } from '../storage/dynamoSeed.js';
 import { getStore } from '../storage/storeFactory.js';
 import type { ShaadiFlowStore } from '../storage/types.js';
 import {
@@ -39,6 +40,10 @@ export async function handler(event: ApiGatewayHttpEvent, storeOverride?: Shaadi
     }
     if (method === 'GET' && rawPath === '/api/public/aws-status') {
       return jsonResponse(200, getAwsRuntimeStatus(), origin);
+    }
+    if (method === 'GET' && rawPath === '/api/public/demo-invites') {
+      // Cloud mode does not expose raw invitation tokens publicly.
+      return jsonResponse(200, { invites: [], mode: 'cloud_protected' }, origin);
     }
 
     const store = await getStore(storeOverride);
@@ -381,9 +386,409 @@ export async function handler(event: ApiGatewayHttpEvent, storeOverride?: Shaadi
       if (!auth.ok) return auth.response;
       const versionId = event?.pathParameters?.versionId || '';
       const body = parseEventBody<{ eventId?: string }>(event);
-      if (!body.eventId) return jsonResponse(400, { error: 'eventId is required.' }, origin);
-      const ok = await store.approvePlanVersion(weddingId, body.eventId, versionId, new Date().toISOString());
-      return ok ? jsonResponse(200, { approved: true, versionId }, origin) : jsonResponse(404, { error: 'Plan version not found.' }, origin);
+      let eventId = body.eventId;
+      if (!eventId) {
+        const events = await store.listEvents(weddingId);
+        for (const ev of events) {
+          const vs = await store.listPlanVersions(weddingId, ev.id);
+          if (vs.some((v) => v.id === versionId)) {
+            eventId = ev.id;
+            break;
+          }
+        }
+      }
+      if (!eventId) return jsonResponse(404, { error: 'Plan version not found.' }, origin);
+      const ok = await store.approvePlanVersion(weddingId, eventId, versionId, new Date().toISOString());
+      return ok ? jsonResponse(200, { approved: true, versionId, eventId }, origin) : jsonResponse(404, { error: 'Plan version not found.' }, origin);
+    }
+
+    // ------------------------------------------------------------------
+    // DELETE /api/weddings/{weddingId}/seating/versions/{versionId} (organizer)
+    // ------------------------------------------------------------------
+    if (method === 'DELETE' && /^\/api\/weddings\/[^/]+\/seating\/versions\/[^/]+$/.test(rawPath) && weddingId) {
+      const auth = requireAuthRole(event, ['organizer']);
+      if (!auth.ok) return auth.response;
+      const versionId = event?.pathParameters?.versionId || '';
+      const events = await store.listEvents(weddingId);
+      for (const ev of events) {
+        const versions = await store.listPlanVersions(weddingId, ev.id);
+        const target = versions.find((v) => v.id === versionId);
+        if (target) {
+          if (target.status === 'approved') {
+            return jsonResponse(400, { error: 'Cannot discard the currently approved live plan.' }, origin);
+          }
+          const seats = await store.listSeatAssignments(weddingId, versionId);
+          const slots = await store.listSlotAssignments(weddingId, versionId);
+          await store.savePlanVersion({ ...target, status: 'archived', notes: 'Discarded by organizer.' }, seats, slots);
+          return jsonResponse(200, { archived: true, versionId }, origin);
+        }
+      }
+      return jsonResponse(404, { error: 'Plan version not found.' }, origin);
+    }
+
+    // ------------------------------------------------------------------
+    // POST /api/weddings/{weddingId}/seating/versions/{versionId}/lock (organizer)
+    // ------------------------------------------------------------------
+    if (method === 'POST' && /^\/api\/weddings\/[^/]+\/seating\/versions\/[^/]+\/lock$/.test(rawPath) && weddingId) {
+      const auth = requireAuthRole(event, ['organizer']);
+      if (!auth.ok) return auth.response;
+      const versionId = event?.pathParameters?.versionId || '';
+      const body = parseEventBody<{ guestId?: string; isLocked?: boolean }>(event);
+      if (!body.guestId || typeof body.isLocked !== 'boolean') {
+        return jsonResponse(400, { error: 'guestId and boolean isLocked are required.' }, origin);
+      }
+      const ok = await store.setSeatLock(weddingId, versionId, body.guestId, body.isLocked);
+      return ok ? jsonResponse(200, { updated: true, guestId: body.guestId, isLocked: body.isLocked }, origin) : jsonResponse(404, { error: 'Seat assignment not found.' }, origin);
+    }
+
+    // ------------------------------------------------------------------
+    // POST /api/weddings/{weddingId}/seating/versions/{versionId}/move (organizer)
+    // ------------------------------------------------------------------
+    if (method === 'POST' && /^\/api\/weddings\/[^/]+\/seating\/versions\/[^/]+\/move$/.test(rawPath) && weddingId) {
+      const auth = requireAuthRole(event, ['organizer']);
+      if (!auth.ok) return auth.response;
+      const versionId = event?.pathParameters?.versionId || '';
+      const body = parseEventBody<{ guestId?: string; targetTableId?: string }>(event);
+      if (!body.guestId || !body.targetTableId) {
+        return jsonResponse(400, { error: 'guestId and targetTableId are required.' }, origin);
+      }
+      const events = await store.listEvents(weddingId);
+      let matchedVersion = null as Awaited<ReturnType<ShaadiFlowStore['listPlanVersions']>>[number] | null;
+      for (const ev of events) {
+        const vs = await store.listPlanVersions(weddingId, ev.id);
+        const found = vs.find((v) => v.id === versionId);
+        if (found) {
+          matchedVersion = found;
+          break;
+        }
+      }
+      if (!matchedVersion) return jsonResponse(404, { error: 'Plan version not found.' }, origin);
+
+      const [guests, households, elements, constraints, seats, slots] = await Promise.all([
+        store.listGuests(weddingId),
+        store.listHouseholds(weddingId),
+        store.listVenueElements(weddingId),
+        store.listConstraints(weddingId),
+        store.listSeatAssignments(weddingId, versionId),
+        store.listSlotAssignments(weddingId, versionId),
+      ]);
+      const tables = elements.filter((e) => e.kind === 'table');
+      const target = tables.find((t) => t.id === body.targetTableId);
+      if (!target) return jsonResponse(404, { error: 'Target table not found.' }, origin);
+
+      const nextSeats = seats.map((s) =>
+        s.guestId === body.guestId ? { ...s, tableId: body.targetTableId!, explanation: `Manually moved to ${target.name}.` } : s
+      );
+      if (!seats.some((s) => s.guestId === body.guestId)) {
+        const guest = guests.find((g) => g.id === body.guestId);
+        nextSeats.push({
+          eventId: matchedVersion.eventId,
+          guestId: body.guestId,
+          householdId: guest?.householdId ?? '',
+          tableId: body.targetTableId,
+          seatIndex: nextSeats.filter((x) => x.tableId === body.targetTableId).length,
+          isLocked: false,
+          changedFromPrevious: true,
+          reasons: [`Manually placed at ${target.name}.`],
+          explanation: `Manually placed at ${target.name}.`,
+          scoreContribution: 0,
+        });
+      }
+      const validation = validateSeatingPlan(matchedVersion.eventId, guests, households, tables, constraints, nextSeats);
+      if (validation.hardCount > 0) {
+        return jsonResponse(422, { error: 'Hard constraint violation blocked manual move.', violations: validation.violations }, origin);
+      }
+      await store.savePlanVersion(matchedVersion, nextSeats, slots);
+      return jsonResponse(200, { moved: true, guestId: body.guestId, targetTableId: body.targetTableId, validation }, origin);
+    }
+
+    // ------------------------------------------------------------------
+    // POST /api/weddings/{weddingId}/invitations/{invId}/dispatch (organizer)
+    // ------------------------------------------------------------------
+    if (method === 'POST' && /^\/api\/weddings\/[^/]+\/invitations\/[^/]+\/dispatch$/.test(rawPath) && weddingId) {
+      const auth = requireAuthRole(event, ['organizer']);
+      if (!auth.ok) return auth.response;
+      const invId = event?.pathParameters?.invId || '';
+      const invs = await store.listInvitations(weddingId);
+      const inv = invs.find((i) => i.id === invId);
+      if (!inv) return jsonResponse(404, { error: 'Invitation not found.' }, origin);
+      const hh = await store.getHousehold(weddingId, inv.householdId);
+      const res = dispatchNotification({
+        recipientEmail: hh?.primaryContactEmail || undefined,
+        subject: 'Your ShaadiFlow Wedding Invitation',
+        body: inv.customMessage || 'Please confirm your RSVP using your private invitation link.',
+        channel: 'link_only',
+      });
+      await store.updateInvitation(weddingId, invId, { deliveryStatus: res.status });
+      return jsonResponse(200, res, origin);
+    }
+
+    // ------------------------------------------------------------------
+    // GET /api/weddings/{weddingId}/rsvps (organizer | coordinator)
+    // ------------------------------------------------------------------
+    if (method === 'GET' && /^\/api\/weddings\/[^/]+\/rsvps$/.test(rawPath) && weddingId) {
+      const auth = requireAuthRole(event, ['organizer', 'coordinator']);
+      if (!auth.ok) return auth.response;
+      const [households, guests, subs] = await Promise.all([
+        store.listHouseholds(weddingId),
+        store.listGuests(weddingId),
+        store.listRsvpSubmissions(weddingId),
+      ]);
+      const hhMap = new Map(households.map((h) => [h.id, h]));
+      const pendingHouseholds = households
+        .map((h) => {
+          const members = guests.filter((g) => g.householdId === h.id);
+          const hasPending = members.some((g) => g.rsvpStatus === 'pending');
+          return hasPending
+            ? { id: h.id, name: h.name, side: h.side, city: h.city, member_count: members.length, demo_plain_token: null }
+            : null;
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+      const submissions = subs.map((s) => {
+        const hh = hhMap.get(s.householdId);
+        return {
+          id: s.id,
+          householdName: hh?.name ?? 'Household',
+          side: hh?.side ?? 'both',
+          city: hh?.city ?? '',
+          isLate: s.isLate,
+          submittedAt: s.submittedAt,
+        };
+      });
+      return jsonResponse(200, { submissions, pendingHouseholds }, origin);
+    }
+
+    // ------------------------------------------------------------------
+    // GET /api/weddings/{weddingId}/events (organizer | coordinator)
+    // ------------------------------------------------------------------
+    if (method === 'GET' && /^\/api\/weddings\/[^/]+\/events$/.test(rawPath) && weddingId) {
+      const auth = requireAuthRole(event, ['organizer', 'coordinator']);
+      if (!auth.ok) return auth.response;
+      const [events, allSlots, guests, households, allPrefs] = await Promise.all([
+        store.listEvents(weddingId),
+        store.listSlots(weddingId),
+        store.listGuests(weddingId),
+        store.listHouseholds(weddingId),
+        store.listPreferences(weddingId),
+      ]);
+      const enriched = events.map((ev) => {
+        const slots = allSlots.filter((s) => s.eventId === ev.id);
+        const prefs = allPrefs.filter((p) => p.eventId === ev.id);
+        const attendingConfirmed = guests.filter(
+          (g) => (g.rsvpStatus === 'confirmed' || g.rsvpStatus === 'late_confirmed') && g.eventIds.includes(ev.id)
+        );
+        const opt = ev.hasSlots
+          ? optimizeEventSlots({ eventId: ev.id, guests, households, slots, preferences: prefs })
+          : null;
+        return {
+          ...ev,
+          confirmedCount: attendingConfirmed.length,
+          slotStats: opt?.slotStats ?? [],
+          slotFirstChoicePct: opt?.firstChoicePct ?? 100,
+          slotSecondChoicePct: opt?.secondChoicePct ?? 0,
+          slotAssignments: opt?.assignments ?? [],
+        };
+      });
+      return jsonResponse(200, { events: enriched }, origin);
+    }
+
+    // ------------------------------------------------------------------
+    // PATCH /api/weddings/{weddingId}/slots/{slotId} (organizer)
+    // ------------------------------------------------------------------
+    if (method === 'PATCH' && /^\/api\/weddings\/[^/]+\/slots\/[^/]+$/.test(rawPath) && weddingId) {
+      const auth = requireAuthRole(event, ['organizer']);
+      if (!auth.ok) return auth.response;
+      const slotId = event?.pathParameters?.slotId || '';
+      const body = parseEventBody<{ capacity?: number }>(event);
+      const cap = Number(body.capacity);
+      if (!Number.isFinite(cap) || cap < 10 || cap > 600) {
+        return jsonResponse(400, { error: 'capacity must be between 10 and 600.' }, origin);
+      }
+      const allSlots = await store.listSlots(weddingId);
+      const target = allSlots.find((s) => s.id === slotId);
+      if (!target) return jsonResponse(404, { error: 'Slot not found.' }, origin);
+      await store.updateSlotCapacity(weddingId, target.eventId, slotId, Math.round(cap));
+      return jsonResponse(200, { updated: true, slotId, capacity: Math.round(cap) }, origin);
+    }
+
+    // ------------------------------------------------------------------
+    // GET /api/weddings/{weddingId}/catering (organizer | coordinator)
+    // ------------------------------------------------------------------
+    if (method === 'GET' && /^\/api\/weddings\/[^/]+\/catering$/.test(rawPath) && weddingId) {
+      const auth = requireAuthRole(event, ['organizer', 'coordinator']);
+      if (!auth.ok) return auth.response;
+      const [guests, elements, events, allSlots, allPrefs] = await Promise.all([
+        store.listGuests(weddingId),
+        store.listVenueElements(weddingId),
+        store.listEvents(weddingId),
+        store.listSlots(weddingId),
+        store.listPreferences(weddingId),
+      ]);
+      const confirmed = guests.filter((g) => g.rsvpStatus === 'confirmed' || g.rsvpStatus === 'late_confirmed');
+      const lunchEvent = events.find((e) => e.slug === 'royal-lunch') ?? events.find((e) => e.hasSlots) ?? events[0];
+      const versions = lunchEvent ? await store.listPlanVersions(weddingId, lunchEvent.id) : [];
+      const active = versions.find((v) => v.status === 'approved') ?? versions[0];
+      const seats = active ? await store.listSeatAssignments(weddingId, active.id) : [];
+      const slotAssigns = active ? await store.listSlotAssignments(weddingId, active.id) : [];
+      const tableMap = new Map(elements.filter((e) => e.kind === 'table').map((t) => [t.id, t]));
+      const guestTable = new Map(seats.map((s) => [s.guestId, s.tableId]));
+      const guestSlot = new Map(slotAssigns.map((s) => [s.guestId, s.slotId]));
+
+      const totalsByDietary: Record<string, number> = {};
+      const allergies: Array<{ guestId: string; fullName: string; allergy: string; dietary: string; tableName: string }> = [];
+      for (const g of confirmed) {
+        totalsByDietary[g.dietary] = (totalsByDietary[g.dietary] || 0) + 1;
+        if (g.allergies) {
+          const tid = guestTable.get(g.id);
+          allergies.push({
+            guestId: g.id,
+            fullName: g.fullName,
+            allergy: g.allergies,
+            dietary: g.dietary,
+            tableName: tid ? tableMap.get(tid)?.name ?? 'Unassigned' : 'Unassigned',
+          });
+        }
+      }
+
+      const lunchSlots = lunchEvent ? allSlots.filter((s) => s.eventId === lunchEvent.id) : [];
+      const bySlot = lunchSlots.map((s) => {
+        const counts: Record<string, number> = {};
+        let total = 0;
+        for (const g of confirmed) {
+          const assignedSlot = guestSlot.get(g.id) ?? allPrefs.find((p) => p.guestId === g.id && p.eventId === lunchEvent?.id)?.firstChoiceSlotId;
+          if (assignedSlot === s.id) {
+            counts[g.dietary] = (counts[g.dietary] || 0) + 1;
+            total++;
+          }
+        }
+        return { slotId: s.id, label: s.label, total, counts };
+      });
+
+      const byTable = elements
+        .filter((e) => e.kind === 'table')
+        .map((t) => {
+          const counts: Record<string, number> = {};
+          let total = 0;
+          let allergyCount = 0;
+          for (const g of confirmed) {
+            if (guestTable.get(g.id) === t.id) {
+              counts[g.dietary] = (counts[g.dietary] || 0) + 1;
+              total++;
+              if (g.allergies) allergyCount++;
+            }
+          }
+          return { tableId: t.id, tableName: t.name, total, counts, allergyCount };
+        });
+
+      return jsonResponse(
+        200,
+        {
+          totalMeals: confirmed.length,
+          totalsByDietary,
+          allergies,
+          bySlot,
+          byTable,
+          disclaimer:
+            'Dietary and allergy counts are compiled from guest RSVPs for planning only. Catering staff must verify severe allergies directly with each guest prior to service.',
+        },
+        origin
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // POST /api/weddings/{weddingId}/demo/late-rsvp (organizer)
+    // ------------------------------------------------------------------
+    if (method === 'POST' && /^\/api\/weddings\/[^/]+\/demo\/late-rsvp$/.test(rawPath) && weddingId) {
+      const auth = requireAuthRole(event, ['organizer']);
+      if (!auth.ok) return auth.response;
+      const now = new Date().toISOString();
+      const events = await store.listEvents(weddingId);
+      const lunchEvent = events.find((e) => e.slug === 'royal-lunch') ?? events[0];
+      if (!lunchEvent) return jsonResponse(404, { error: 'Lunch event not found.' }, origin);
+
+      const hhId = 'hh_late_bhatia_demo';
+      await store.saveHousehold({
+        id: hhId,
+        weddingId,
+        name: 'Bhatia Family (Late RSVP)',
+        familyGroup: 'Late RSVP VIP Relatives',
+        side: 'bride',
+        city: 'Jaipur',
+        primaryContactName: 'Devika Bhatia',
+        primaryContactPhone: '+91 98000 99401',
+        primaryContactEmail: 'bhatia.late@example.invalid',
+        notes: 'Confirmed last minute; grandmother uses wheelchair and requests heated hearth seating.',
+        isLateRsvp: true,
+        createdAt: now,
+      });
+
+      const eventIds = events.map((e) => e.id);
+      const lateMembers: Guest[] = [
+        { id: 'g_late_b1', householdId: hhId, weddingId, firstName: 'Savitri', lastName: 'Bhatia', fullName: 'Savitri Bhatia', relationship: 'Grandmother', side: 'bride', ageGroup: 'senior', age: 78, email: 'savitri.late@example.invalid', phone: '+91 98000 99401', rsvpStatus: 'late_confirmed', isPlusOne: false, dietary: 'jain', allergies: '', needsWheelchair: true, mobilityNotes: 'Wheelchair user; needs corridor access.', prefersWarm: true, prefersQuiet: true, avoidDraught: true, preferredTableType: 'round', preferredLanguage: 'Hindi', specialNotes: 'Late RSVP VIP elder.', eventIds, checkInStatus: 'not_arrived', checkedInAt: null, updatedAt: now },
+        { id: 'g_late_b2', householdId: hhId, weddingId, firstName: 'Harish', lastName: 'Bhatia', fullName: 'Harish Bhatia', relationship: 'Grandfather', side: 'bride', ageGroup: 'senior', age: 81, email: 'harish.late@example.invalid', phone: '+91 98000 99401', rsvpStatus: 'late_confirmed', isPlusOne: false, dietary: 'jain', allergies: '', needsWheelchair: false, mobilityNotes: '', prefersWarm: true, prefersQuiet: true, avoidDraught: true, preferredTableType: 'round', preferredLanguage: 'Hindi', specialNotes: 'Seated next to spouse.', eventIds, checkInStatus: 'not_arrived', checkedInAt: null, updatedAt: now },
+        { id: 'g_late_b3', householdId: hhId, weddingId, firstName: 'Devika', lastName: 'Bhatia', fullName: 'Devika Bhatia', relationship: 'Daughter', side: 'bride', ageGroup: 'adult', age: 44, email: 'devika.late@example.invalid', phone: '+91 98000 99401', rsvpStatus: 'late_confirmed', isPlusOne: false, dietary: 'vegetarian', allergies: 'Tree nuts', needsWheelchair: false, mobilityNotes: '', prefersWarm: true, prefersQuiet: false, avoidDraught: false, preferredTableType: 'any', preferredLanguage: 'English', specialNotes: 'Flag nut allergy.', eventIds, checkInStatus: 'not_arrived', checkedInAt: null, updatedAt: now },
+        { id: 'g_late_b4', householdId: hhId, weddingId, firstName: 'Karan', lastName: 'Bhatia', fullName: 'Karan Bhatia', relationship: 'Son-in-law', side: 'bride', ageGroup: 'adult', age: 46, email: 'karan.late@example.invalid', phone: '+91 98000 99401', rsvpStatus: 'late_confirmed', isPlusOne: false, dietary: 'vegetarian', allergies: '', needsWheelchair: false, mobilityNotes: '', prefersWarm: true, prefersQuiet: false, avoidDraught: false, preferredTableType: 'any', preferredLanguage: 'English', specialNotes: '', eventIds, checkInStatus: 'not_arrived', checkedInAt: null, updatedAt: now },
+      ];
+      for (const gm of lateMembers) {
+        await store.saveGuest(gm);
+        await store.upsertEventPreference({
+          guestId: gm.id, householdId: hhId, weddingId, eventId: lunchEvent.id, attending: true,
+          firstChoiceSlotId: 'slot_lunch_a', secondChoiceSlotId: 'slot_lunch_b', thirdChoiceSlotId: 'slot_lunch_c',
+          flexibleTiming: false, arrivalWindow: '12:15–13:00', departureWindow: '14:00', notes: 'Late RSVP Slot A request.',
+        });
+      }
+      await store.saveRsvpSubmission({ id: `rsvp_late_${Date.now()}`, weddingId, householdId: hhId, invitationId: null, isLate: true, payload: { members: lateMembers.length }, submittedAt: now });
+
+      const [guests, households, elements, constraints, slots, preferences, versions] = await Promise.all([
+        store.listGuests(weddingId),
+        store.listHouseholds(weddingId),
+        store.listVenueElements(weddingId),
+        store.listConstraints(weddingId),
+        store.listSlots(weddingId, lunchEvent.id),
+        store.listPreferences(weddingId, lunchEvent.id),
+        store.listPlanVersions(weddingId, lunchEvent.id),
+      ]);
+      const baseline = versions.find((v) => v.status === 'approved') ?? versions[0];
+      const prevSeats = baseline ? await store.listSeatAssignments(weddingId, baseline.id) : [];
+      const prevSlots = baseline ? await store.listSlotAssignments(weddingId, baseline.id) : [];
+      const nextNum = (versions[0]?.versionNumber ?? 0) + 1;
+      const versionId = `ver_late_${crypto.randomUUID().slice(0, 8)}`;
+      const result = runSeatingOptimization({
+        eventId: lunchEvent.id,
+        guests,
+        households,
+        elements,
+        constraints,
+        previousAssignments: prevSeats,
+        previousSlotAssignments: prevSlots,
+        slotInput: { slots, preferences },
+        preservePreviousMode: true,
+        seed: 20261220,
+      });
+      await store.savePlanVersion(
+        {
+          id: versionId, weddingId, eventId: lunchEvent.id, versionNumber: nextNum,
+          label: `v${nextNum} — Late RSVP Proposal (+4 Bhatia Family)`, status: 'draft',
+          triggerType: 'late_rsvp', summary: result.summary,
+          notes: 'Minimal-disruption repair draft awaiting organizer approval.',
+          createdBy: auth.user.name, createdAt: now,
+          feasibilityNotes: result.feasibilityNotes, violations: result.violations,
+          tableExplanations: result.tableExplanations, diff: result.diff,
+        },
+        result.seatAssignments,
+        result.slotAssignments
+      );
+      return jsonResponse(200, { pipeline: { versionId, versionNumber: nextNum, result } }, origin);
+    }
+
+    // ------------------------------------------------------------------
+    // POST /api/weddings/{weddingId}/demo/reset (organizer)
+    // ------------------------------------------------------------------
+    if (method === 'POST' && /^\/api\/weddings\/[^/]+\/demo\/reset$/.test(rawPath) && weddingId) {
+      const auth = requireAuthRole(event, ['organizer']);
+      if (!auth.ok) return auth.response;
+      const seeded = await seedStoreFromDemo(store, { force: true });
+      return jsonResponse(200, { reset: true, guestCount: seeded.guestCount }, origin);
     }
 
     return jsonResponse(404, { error: `Route not found: ${method} ${rawPath}` }, origin);

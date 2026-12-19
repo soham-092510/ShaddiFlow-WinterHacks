@@ -246,3 +246,98 @@ test('Frontend API client uses VITE_API_BASE_URL without hardcoding localhost', 
   assert.ok(src.includes('VITE_API_BASE_URL'));
   assert.equal(src.includes('http://localhost'), false, 'api.ts must not hardcode localhost URLs');
 });
+
+test('Cloud parity routes (catering, rsvps, events, slots, lock, approve, late-rsvp, demo-invites, dispatch) work on DynamoDB', async () => {
+  const store = new DynamoDbStore(new InMemoryDynamoClient());
+  await seedStoreFromDemo(store);
+
+  const demoInv = await organizerApi(makeJwtEvent('GET', '/api/public/demo-invites', null), store);
+  assert.equal(demoInv.statusCode, 200);
+  assert.deepEqual(JSON.parse(demoInv.body).invites, []);
+
+  const cat = await organizerApi(
+    makeJwtEvent('GET', `/api/weddings/${DEMO_WEDDING_ID}/catering`, 'organizer', { pathParameters: { weddingId: DEMO_WEDDING_ID } }),
+    store
+  );
+  assert.equal(cat.statusCode, 200);
+  assert.equal(JSON.parse(cat.body).totalMeals, 380);
+
+  const rsvps = await organizerApi(
+    makeJwtEvent('GET', `/api/weddings/${DEMO_WEDDING_ID}/rsvps`, 'coordinator', { pathParameters: { weddingId: DEMO_WEDDING_ID } }),
+    store
+  );
+  assert.equal(rsvps.statusCode, 200);
+  assert.ok(Array.isArray(JSON.parse(rsvps.body).pendingHouseholds));
+
+  const evs = await organizerApi(
+    makeJwtEvent('GET', `/api/weddings/${DEMO_WEDDING_ID}/events`, 'organizer', { pathParameters: { weddingId: DEMO_WEDDING_ID } }),
+    store
+  );
+  assert.equal(evs.statusCode, 200);
+  const lunch = JSON.parse(evs.body).events.find((e: { id: string }) => e.id === DEMO_EVENTS.lunch);
+  assert.ok(lunch.slotStats.length === 4);
+
+  const slotPatch = await organizerApi(
+    makeJwtEvent('PATCH', `/api/weddings/${DEMO_WEDDING_ID}/slots/slot_lunch_a`, 'organizer', {
+      pathParameters: { weddingId: DEMO_WEDDING_ID, slotId: 'slot_lunch_a' },
+      body: { capacity: 110 },
+    }),
+    store
+  );
+  assert.equal(slotPatch.statusCode, 200);
+
+  const late = await organizerApi(
+    makeJwtEvent('POST', `/api/weddings/${DEMO_WEDDING_ID}/demo/late-rsvp`, 'organizer', {
+      pathParameters: { weddingId: DEMO_WEDDING_ID },
+    }),
+    store
+  );
+  assert.equal(late.statusCode, 200);
+  const draftId = JSON.parse(late.body).pipeline.versionId;
+  assert.equal(JSON.parse(late.body).pipeline.result.summary.assignedSeats, 384);
+
+  // Approve draft WITHOUT passing eventId in body (matches SmartSeatingPage.tsx)
+  const approve = await organizerApi(
+    makeJwtEvent('POST', `/api/weddings/${DEMO_WEDDING_ID}/seating/versions/${draftId}/approve`, 'organizer', {
+      pathParameters: { weddingId: DEMO_WEDDING_ID, versionId: draftId },
+    }),
+    store
+  );
+  assert.equal(approve.statusCode, 200);
+  assert.equal(JSON.parse(approve.body).approved, true);
+
+  // Cannot discard an approved version
+  const delApproved = await organizerApi(
+    makeJwtEvent('DELETE', `/api/weddings/${DEMO_WEDDING_ID}/seating/versions/${draftId}`, 'organizer', {
+      pathParameters: { weddingId: DEMO_WEDDING_ID, versionId: draftId },
+    }),
+    store
+  );
+  assert.equal(delApproved.statusCode, 400);
+
+  // Public invitation RSVP path exists in SAM template
+  const yaml = fs.readFileSync(path.resolve(process.cwd(), 'aws', 'template.yaml'), 'utf8');
+  assert.ok(yaml.includes('Path: /api/public/invitations/{token}/rsvp'));
+  assert.ok(yaml.includes('ALLOW_USER_PASSWORD_AUTH'));
+});
+
+test('Cognito JWT helper, CI/CD workflows, and Amplify build config are release-ready', () => {
+  const cognitoSrc = fs.readFileSync(path.resolve(process.cwd(), 'src', 'lib', 'cognito.ts'), 'utf8');
+  assert.ok(cognitoSrc.includes('USER_PASSWORD_AUTH'));
+  assert.ok(cognitoSrc.includes('decodeCognitoIdToken'));
+
+  const authSrc = fs.readFileSync(path.resolve(process.cwd(), 'src', 'lib', 'auth.tsx'), 'utf8');
+  assert.ok(authSrc.includes('isCognitoConfigured'));
+
+  const ciYaml = fs.readFileSync(path.resolve(process.cwd(), '.github', 'workflows', 'ci.yml'), 'utf8');
+  assert.ok(ciYaml.includes('npm test'));
+  assert.ok(ciYaml.includes('sam validate --lint'));
+
+  const deployYaml = fs.readFileSync(path.resolve(process.cwd(), '.github', 'workflows', 'deploy-backend.yml'), 'utf8');
+  assert.ok(deployYaml.includes('id-token: write'));
+  assert.ok(deployYaml.includes('AWS_DEPLOY_ROLE_ARN'));
+
+  const amplifyYaml = fs.readFileSync(path.resolve(process.cwd(), 'amplify.yml'), 'utf8');
+  assert.ok(amplifyYaml.includes('npm run build:client'));
+  assert.ok(amplifyYaml.includes('baseDirectory: dist'));
+});
