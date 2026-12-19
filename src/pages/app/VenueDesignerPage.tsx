@@ -263,16 +263,32 @@ export function VenueDesignerPage() {
                           strokeWidth={1.5}
                           strokeDasharray={z.kind === 'zone' ? '6 4' : undefined}
                         />
-                        <text
-                          x={z.x + z.width / 2}
-                          y={z.kind === 'zone' ? z.y + 18 : z.y + z.height / 2 + 4}
-                          textAnchor="middle"
-                          fill="#4F4942"
-                          fontSize={z.kind === 'zone' ? 11 : 12}
-                          fontWeight={600}
-                        >
-                          {z.name}
-                        </text>
+                        {z.height > z.width * 2 ? (
+                          <text
+                            x={z.x + z.width / 2}
+                            y={z.y + z.height / 2}
+                            textAnchor="middle"
+                            dominantBaseline="middle"
+                            transform={`rotate(-90 ${z.x + z.width / 2} ${z.y + z.height / 2})`}
+                            fill="#1A5D66"
+                            fontSize={11}
+                            fontWeight={600}
+                            letterSpacing="0.06em"
+                          >
+                            {z.name}
+                          </text>
+                        ) : (
+                          <text
+                            x={z.x + z.width / 2}
+                            y={z.kind === 'zone' ? z.y + 16 : z.y + z.height / 2 + 4}
+                            textAnchor="middle"
+                            fill="#4F4942"
+                            fontSize={z.kind === 'zone' ? 11 : 12}
+                            fontWeight={600}
+                          >
+                            {z.name}
+                          </text>
+                        )}
                       </g>
                     );
                   })}
