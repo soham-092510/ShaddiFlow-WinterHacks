@@ -1,0 +1,251 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: ShaadiFlow — Winter Hacks AWS Hackathon Architecture (Amplify + Step Functions + Lambda + API Gateway + DynamoDB + S3 + EventBridge + Cognito)
+
+Parameters:
+  Environment:
+    Type: String
+    Default: prod
+    AllowedValues: [dev, staging, prod]
+  AppBaseUrl:
+    Type: String
+    Default: https://main.shaadiflow.amplifyapp.com
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Timeout: 30
+    MemorySize: 512
+    Tracing: Active
+    Environment:
+      Variables:
+        NODE_ENV: production
+        ENVIRONMENT: !Ref Environment
+        DYNAMODB_TABLE: !Ref ShaadiFlowTable
+        EXPORTS_BUCKET: !Ref ExportsBucket
+        EVENT_BUS_NAME: !Ref ShaadiFlowEventBus
+        APP_BASE_URL: !Ref AppBaseUrl
+
+Resources:
+  # Amazon Cognito User Pool for Organizer & Coordinator Auth
+  ShaadiFlowUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub shaadiflow-users-${Environment}
+      AutoVerifiedAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 10
+          RequireUppercase: true
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+
+  ShaadiFlowUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref ShaadiFlowUserPool
+      ClientName: !Sub shaadiflow-web-${Environment}
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  # Single-table Amazon DynamoDB store
+  ShaadiFlowTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub shaadiflow-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  # Amazon S3 bucket for PDF/CSV/PNG exports
+  ExportsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub shaadiflow-exports-${Environment}-${AWS::AccountId}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireExportsAfter30Days
+            Status: Enabled
+            ExpirationInDays: 30
+
+  # Amazon EventBridge custom event bus
+  ShaadiFlowEventBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: !Sub shaadiflow-events-${Environment}
+
+  # Core Lambda Functions
+  RsvpProcessorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub shaadiflow-rsvp-processor-${Environment}
+      CodeUri: ../dist-server/server/lambdas/
+      Handler: rsvpProcessor.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ShaadiFlowTable
+        - EventBridgePutEventsPolicy:
+            EventBusName: !Ref ShaadiFlowEventBus
+      Events:
+        SubmitRsvp:
+          Type: HttpApi
+          Properties:
+            Path: /api/invitations/{token}/rsvp
+            Method: POST
+
+  InvitationValidatorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub shaadiflow-invitation-validator-${Environment}
+      CodeUri: ../dist-server/server/lambdas/
+      Handler: invitationValidator.handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ShaadiFlowTable
+
+  GuestImporterFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub shaadiflow-guest-importer-${Environment}
+      CodeUri: ../dist-server/server/lambdas/
+      Handler: guestImporter.handler
+      Timeout: 60
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ShaadiFlowTable
+
+  SlotAllocatorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub shaadiflow-slot-allocator-${Environment}
+      CodeUri: ../dist-server/server/lambdas/
+      Handler: slotAllocator.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ShaadiFlowTable
+
+  SeatingOptimizerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub shaadiflow-seating-optimizer-${Environment}
+      CodeUri: ../dist-server/server/lambdas/
+      Handler: seatingOptimizer.handler
+      MemorySize: 1024
+      Timeout: 60
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ShaadiFlowTable
+
+  ConstraintValidatorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub shaadiflow-constraint-validator-${Environment}
+      CodeUri: ../dist-server/server/lambdas/
+      Handler: constraintValidator.handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ShaadiFlowTable
+
+  ReportGeneratorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub shaadiflow-report-generator-${Environment}
+      CodeUri: ../dist-server/server/lambdas/
+      Handler: reportGenerator.handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ShaadiFlowTable
+        - S3CrudPolicy:
+            BucketName: !Ref ExportsBucket
+
+  NotificationDispatcherFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub shaadiflow-notification-dispatcher-${Environment}
+      CodeUri: ../dist-server/server/lambdas/
+      Handler: notificationDispatcher.handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [ses:SendEmail, ses:SendRawEmail]
+              Resource: '*'
+
+  # AWS Step Functions Orchestration State Machine
+  OptimizationStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Name: !Sub shaadiflow-optimizer-${Environment}
+      DefinitionUri: state-machine/shaadiflow-optimizer.asl.json
+      DefinitionSubstitutions:
+        ValidateGuestsLambdaArn: !GetAtt ConstraintValidatorFunction.Arn
+        ValidatePreferencesLambdaArn: !GetAtt InvitationValidatorFunction.Arn
+        CheckConstraintsLambdaArn: !GetAtt ConstraintValidatorFunction.Arn
+        GenerateScheduleLambdaArn: !GetAtt SlotAllocatorFunction.Arn
+        OptimizeSlotsLambdaArn: !GetAtt SlotAllocatorFunction.Arn
+        OptimizeSeatingLambdaArn: !GetAtt SeatingOptimizerFunction.Arn
+        ValidateAssignmentsLambdaArn: !GetAtt ConstraintValidatorFunction.Arn
+        GenerateReportsLambdaArn: !GetAtt ReportGeneratorFunction.Arn
+        SaveDraftLambdaArn: !GetAtt SeatingOptimizerFunction.Arn
+        NotifyOrganizerLambdaArn: !GetAtt NotificationDispatcherFunction.Arn
+      Policies:
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ConstraintValidatorFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref InvitationValidatorFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref SlotAllocatorFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref SeatingOptimizerFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ReportGeneratorFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref NotificationDispatcherFunction
+
+Outputs:
+  UserPoolId:
+    Value: !Ref ShaadiFlowUserPool
+  TableName:
+    Value: !Ref ShaadiFlowTable
+  ExportsBucketName:
+    Value: !Ref ExportsBucket
+  StateMachineArn:
+    Value: !Ref OptimizationStateMachine
+  EventBusName:
+    Value: !Ref ShaadiFlowEventBus

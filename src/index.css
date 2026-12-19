@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Manrope", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
+
+  --color-ivory: #FAF7F2;
+  --color-sand: #F2ECE1;
+  --color-border-warm: #E5DDD0;
+  --color-emerald-deep: #0E4D3A;
+  --color-emerald-hover: #093A2B;
+  --color-emerald-soft: #E8F1ED;
+  --color-gold-muted: #B0893E;
+  --color-gold-soft: #F6EFE0;
+  --color-rose-soft: #F8ECEE;
+  --color-rose-accent: #B8646C;
+  --color-ink: #1C1917;
+  --color-ink-secondary: #4F4942;
+  --color-ink-muted: #7A7269;
+}
+
+@layer base {
+  html {
+    font-family: "Manrope", system-ui, sans-serif;
+    background-color: #FAF7F2;
+    color: #1C1917;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Reusable semantic typography styles */
+.heading-1 { @apply text-5xl sm:text-6xl font-semibold tracking-tight leading-none; }
+.heading-2 { @apply text-4xl sm:text-5xl font-semibold tracking-tight leading-none; }
+.heading-3 { @apply text-3xl sm:text-4xl font-semibold tracking-tight leading-10; }
+.heading-4 { @apply text-2xl sm:text-3xl font-semibold tracking-tight leading-9; }
+.heading-5 { @apply text-2xl font-semibold tracking-tight leading-8; }
+.heading-6 { @apply text-xl font-semibold tracking-tight leading-7; }
+.title-1 { @apply text-xl font-medium leading-7; }
+.title-2 { @apply text-lg font-medium leading-7; }
+.title-3 { @apply text-base font-medium leading-6; }
+.title-4 { @apply text-sm font-medium leading-5; }
+.body-3 { @apply text-base font-normal leading-6; }
+.body-5 { @apply text-sm font-medium leading-5; }
+.body-6 { @apply text-sm font-normal leading-5; }
+.caption-3 { @apply text-xs font-semibold leading-4 tracking-wide uppercase; }
+.caption-4 { @apply text-xs font-medium leading-4; }
+.caption-5 { @apply text-xs font-normal leading-4; }
+
+/* Subtle architectural grid for floor-plan canvas */
+.venue-grid {
+  background-color: #FCF9F4;
+  background-image:
+    linear-gradient(to right, rgba(229, 221, 208, 0.45) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(229, 221, 208, 0.45) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #D8CFC0;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #BFB3A0;
+}
+
+/* Print optimization for floor plan & coordinator sheets */
+@media print {
+  .no-print { display: none !important; }
+  body { background: #ffffff !important; }
+}
