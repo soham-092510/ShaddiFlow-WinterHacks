@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Lock, ShieldCheck, UsersThree } from '@phosphor-icons/react';
 import { useAuth } from '@/lib/auth';
+import { isStaticBrowserDemoMode } from '@/lib/api';
 import { Button, Card, ShaadiLogo } from '@/components/ui/primitives';
 
 export function LoginPage() {
@@ -61,6 +62,12 @@ export function LoginPage() {
         <Card className="p-6 sm:p-8">
           <h1 className="heading-5 text-[#1C1917]">Sign in to ShaadiFlow</h1>
           <p className="body-6 text-[#7A7269] mt-1">Access the organizer command center or live coordinator check-in desk.</p>
+
+          {isStaticBrowserDemoMode() && (
+            <div className="mt-4 rounded-xl border border-[#DFC080] bg-[#FFFCF5] px-3.5 py-2.5 text-xs text-[#6B501B]">
+              <strong>Interactive Browser Demo Mode:</strong> Running the real deterministic 400-guest seating & slot optimizer locally in your browser. Set <code className="font-mono">VITE_API_BASE_URL</code> and <code className="font-mono">VITE_COGNITO_*</code> in Amplify after deploying AWS SAM for live DynamoDB + Cognito sync.
+            </div>
+          )}
 
           {error && (
             <div className="mt-4 rounded-xl border border-[#E5B8BC] bg-[#F8ECEE] px-3.5 py-2.5 text-sm text-[#9E4750]">

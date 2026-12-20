@@ -24,7 +24,7 @@ import {
 import { useAuth } from '@/lib/auth';
 import { Badge, Button, ShaadiLogo } from '@/components/ui/primitives';
 import { cn, DEMO_WEDDING_ID } from '@/lib/utils';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, isStaticBrowserDemoMode } from '@/lib/api';
 import { PageTransition, SF_EASE, SF_SPRING, StatusPulse } from '@/components/motion/MotionPrimitives';
 
 const NAV_ITEMS = [
@@ -87,6 +87,11 @@ export function AppShell() {
           <p className="caption-3 text-[#7A7269]">Active wedding</p>
           <p className="text-sm font-semibold text-[#1C1917] mt-0.5 truncate">Sharma & Kapoor</p>
           <p className="caption-5 text-[#7A7269] truncate">20 Dec 2026 · Jaipur</p>
+          {isStaticBrowserDemoMode() && (
+            <p className="mt-1.5 inline-flex items-center rounded-full border border-[#DFC080] bg-[#F6EFE0] px-2 py-0.5 text-[10px] font-semibold text-[#6B501B]">
+              Browser Demo · Local Solver
+            </p>
+          )}
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-0.5" aria-label="Organizer navigation">
