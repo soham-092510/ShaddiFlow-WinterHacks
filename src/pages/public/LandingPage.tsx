@@ -86,7 +86,7 @@ function WordRevealTagline({ text }: { text: string }) {
 }
 
 export function LandingPage() {
-  const { enterDemo } = useAuth();
+  const { enterDemo, authMode } = useAuth();
   const navigate = useNavigate();
   const [entering, setEntering] = useState<'organizer' | 'coordinator' | null>(null);
   const [lateIncluded, setLateIncluded] = useState(false);
@@ -106,10 +106,16 @@ export function LandingPage() {
   }, []);
 
   const launchDemo = async (role: 'organizer' | 'coordinator') => {
+    if (authMode === 'cognito') {
+      navigate('/login');
+      return;
+    }
     setEntering(role);
     try {
       await enterDemo(role);
       navigate(role === 'coordinator' ? '/coordinator' : '/app');
+    } catch {
+      navigate('/login');
     } finally {
       setEntering(null);
     }

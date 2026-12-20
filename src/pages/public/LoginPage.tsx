@@ -12,6 +12,14 @@ export function LoginPage() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const formatAuthError = (err: unknown, fallback: string) => {
+    const msg = err instanceof Error ? err.message : fallback;
+    if (msg.includes('(404)') && authMode === 'local') {
+      return 'Backend API is not connected to this deployment yet (404). Deploy aws/template.yaml via AWS SAM, then set VITE_API_BASE_URL and VITE_COGNITO_* in AWS Amplify Hosting.';
+    }
+    return msg;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -20,7 +28,7 @@ export function LoginPage() {
       const u = await login(email, password);
       navigate(u.role === 'coordinator' ? '/coordinator' : '/app');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to sign in.');
+      setError(formatAuthError(err, 'Unable to sign in.'));
     } finally {
       setSubmitting(false);
     }
@@ -33,7 +41,7 @@ export function LoginPage() {
       await enterDemo(role);
       navigate(role === 'coordinator' ? '/coordinator' : '/app');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start demo session.');
+      setError(formatAuthError(err, 'Unable to start demo session.'));
     } finally {
       setSubmitting(false);
     }
